@@ -1,0 +1,28 @@
+# Node / Frontend
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+coverage/
+
+# Rust / Cargo / Tauri
+target/
+src-tauri/target/
+src-tauri/gen/
+**/*.rs.bk
+*.profraw
+
+# Release / Packaging outputs (keep scripts & docs)
+dist-release/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local temp / test artifacts
+*.log
+.env.local

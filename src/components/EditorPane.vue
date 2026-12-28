@@ -1,0 +1,731 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import * as monaco from 'monaco-editor'
+import { useDocumentsStore } from '../stores/documents'
+import { useSettingsStore } from '../stores/settings'
+import { useUiStore } from '../stores/ui'
+import { ipc } from '../ipc/bridge'
+import { initMonacoOfflineEnvironment } from '../editor/monaco-env'
+import {
+  ensureMonacoModel,
+  registerPaneEditor,
+  restorePaneViewState,
+  savePaneViewState,
+  setFocusedPane,
+  setModelContentExternally,
+  type PaneSlot,
+} from '../editor/monaco-adapter'
+import {
+  pushClipboardHistory,
+  recordJumpLocation,
+  recordMacroInsert,
+  recordSoftSelection,
+} from '../editor/pro-editing'
+import { runOfflineSpellCheck } from '../editor/snippets-and-spell'
+import type { DiffBaseMode, DiffHunk, EditorDocument } from '../types/models'
+
+const props = defineProps<{
+  pane: PaneSlot
+  doc: EditorDocument
+}>()
+
+const docsStore = useDocumentsStore()
+const settingsStore = useSettingsStore()
+const uiStore = useUiStore()
+
+const editorHostRef = ref<HTMLElement | null>(null)
+const diffHostRef = ref<HTMLElement | null>(null)
+const showDiffView = ref(false)
+const diffHunks = ref<DiffHunk[]>([])
+
+let editor: monaco.editor.IStandaloneCodeEditor | null = null
+let diffEditor: monaco.editor.IStandaloneDiffEditor | null = null
+let diffOriginalModel: monaco.editor.ITextModel | null = null
+let diffModifiedModel: monaco.editor.ITextModel | null = null
+let diffDecorationIds: string[] = []
+let bookmarkDecorationIds: string[] = []
+let diffTimer: ReturnType<typeof setTimeout> | null = null
+let spellTimer: ReturnType<typeof setTimeout> | null = null
+const disposables: monaco.IDisposable[] = []
+let currentBoundDocId: string | null = null
+let suppressingChange = false
+let lastJumpRecordedLine = 1
+
+const viewOpts = computed(() => settingsStore.resolveViewOptionsForLanguage(props.doc.languageId))
+const isDark = computed(() => settingsStore.resolveEffectiveDark(props.doc.languageId))
+
+const activeHunkInspect = computed(() =>
+  uiStore.hunkInspect && uiStore.hunkInspect.docId === props.doc.docId
+    ? uiStore.hunkInspect.hunk
+    : null,
+)
+
+const diffBaseLabel = computed(() => {
+  switch (props.doc.diffBaseMode) {
+    case 'git_head':
+      return 'Git HEAD'
+    case 'git_index':
+      return 'Git 暂存区'
+    default:
+      return '磁盘版本'
+  }
+})
+
+function buildEditorOptions(): monaco.editor.IStandaloneEditorConstructionOptions {
+  const opts = viewOpts.value
+  const isPlain = opts.isPlainText
+  const fontFamily = isPlain
+    ? settingsStore.isMac
+      ? '-apple-system, "PingFang SC", "Hiragino Sans GB", sans-serif'
+      : '"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif'
+    : settingsStore.isMac
+      ? '"SF Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace'
+      : '"Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace'
+
+  return {
+    theme: isDark.value ? 'frostnote-dark' : 'frostnote-light',
+    automaticLayout: true,
+    fontFamily,
+    fontSize: opts.fontSize,
+    lineHeight: Math.round(opts.fontSize * opts.lineHeight),
+    fontLigatures: !isPlain,
+    wordWrap: opts.wordWrap ? 'on' : 'off',
+    lineNumbers: opts.lineNumbers ? 'on' : 'off',
+    lineNumbersMinChars: opts.lineNumbers ? 3 : 0,
+    glyphMargin: !isPlain || props.doc.bookmarks.length > 0 || diffHunks.value.length > 0,
+    folding: !isPlain,
+    lineDecorationsWidth: opts.lineNumbers ? 14 : 8,
+    minimap: { enabled: opts.minimap },
+    guides: { indentation: !isPlain, bracketPairs: !isPlain },
+    renderLineHighlight: isPlain ? 'none' : 'line',
+    renderWhitespace: 'none',
+    scrollBeyondLastLine: true,
+    smoothScrolling: true,
+    cursorBlinking: 'smooth',
+    cursorSmoothCaretAnimation: 'on',
+    cursorWidth: 2,
+    padding: {
+      top: isPlain ? 42 : 16,
+      bottom: 80,
+    },
+    tabSize: opts.tabSize,
+    insertSpaces: true,
+    bracketPairColorization: { enabled: !isPlain },
+    multiCursorModifier: 'alt',
+    overviewRulerBorder: false,
+    overviewRulerLanes: 0,
+    hideCursorInOverviewRuler: true,
+    scrollbar: {
+      verticalScrollbarSize: 8,
+      horizontalScrollbarSize: 8,
+      useShadows: false,
+    },
+    quickSuggestions: !isPlain,
+    suggestOnTriggerCharacters: !isPlain,
+    unicodeHighlight: {
+      ambiguousCharacters: false,
+      invisibleCharacters: false,
+    },
+  }
+}
+
+function applyBookmarkDecorations(): void {
+  if (!editor) return
+  const decos: monaco.editor.IModelDeltaDecoration[] = props.doc.bookmarks.map((ln) => ({
+    range: new monaco.Range(ln, 1, ln, 1),
+    options: {
+      isWholeLine: true,
+      glyphMarginClassName: 'frostnote-bookmark-glyph',
+      glyphMarginHoverMessage: { value: `第 ${ln} 行书签` },
+    },
+  }))
+  bookmarkDecorationIds = editor.deltaDecorations(bookmarkDecorationIds, decos)
+}
+
+function applyDiffDecorations(hunks: DiffHunk[]): void {
+  if (!editor) return
+  const decos: monaco.editor.IModelDeltaDecoration[] = []
+  for (const h of hunks) {
+    const startLine = Math.max(1, h.newStart)
+    const endLine = Math.max(startLine, startLine + Math.max(1, h.newCount) - 1)
+    const linesClassName =
+      h.kind === 'added'
+        ? 'frostnote-diff-added'
+        : h.kind === 'deleted'
+          ? 'frostnote-diff-deleted'
+          : 'frostnote-diff-modified'
+    decos.push({
+      range: new monaco.Range(startLine, 1, endLine, 1),
+      options: {
+        isWholeLine: true,
+        linesDecorationsClassName: linesClassName,
+      },
+    })
+  }
+  diffDecorationIds = editor.deltaDecorations(diffDecorationIds, decos)
+}
+
+async function refreshIncrementalDiff(): Promise<void> {
+  const base = props.doc.diffBaseText
+  if (base === null || props.doc.isLargeFilePreview) {
+    diffHunks.value = []
+    applyDiffDecorations([])
+    return
+  }
+  try {
+    const hunks = await ipc.computeDocumentDiff(base, props.doc.content)
+    diffHunks.value = hunks
+    applyDiffDecorations(hunks)
+  } catch {
+    // ignore
+  }
+}
+
+function scheduleDiffRefresh(): void {
+  if (diffTimer) clearTimeout(diffTimer)
+  diffTimer = setTimeout(() => {
+    void refreshIncrementalDiff()
+  }, 240)
+}
+
+function scheduleSpellCheck(): void {
+  if (spellTimer) clearTimeout(spellTimer)
+  spellTimer = setTimeout(() => {
+    const model = editor?.getModel()
+    if (!model) return
+    runOfflineSpellCheck(
+      model,
+      settingsStore.settings.spellCheckEnabled,
+      settingsStore.settings.spellUserDictionary,
+    )
+  }, 320)
+}
+
+function findHunkAtLine(lineNumber: number): DiffHunk | null {
+  for (const h of diffHunks.value) {
+    const start = Math.max(1, h.newStart)
+    const end = Math.max(start, start + Math.max(1, h.newCount) - 1)
+    if (lineNumber >= start && lineNumber <= end) {
+      return h
+    }
+  }
+  return null
+}
+
+function inspectHunkAtCursor(): void {
+  const line = editor?.getPosition()?.lineNumber ?? props.doc.cursorLine
+  const hunk = findHunkAtLine(line) ?? diffHunks.value[0] ?? null
+  if (!hunk) {
+    docsStore.showToast(`相对${diffBaseLabel.value}暂无差异块`)
+    return
+  }
+  uiStore.hunkInspect = { docId: props.doc.docId, hunk }
+}
+
+async function revertInspectedHunk(hunk: DiffHunk): Promise<void> {
+  try {
+    const nextText = await ipc.revertDocumentHunk(props.doc.content, hunk)
+    setModelContentExternally(props.doc.docId, nextText)
+    docsStore.onContentChanged(props.doc.docId, nextText)
+    uiStore.hunkInspect = null
+    scheduleDiffRefresh()
+    docsStore.showToast('已还原该差异块')
+  } catch {
+    docsStore.showToast('还原差异块失败', true)
+  }
+}
+
+async function switchDiffBase(mode: DiffBaseMode): Promise<void> {
+  const ok = await docsStore.setDiffBaseMode(props.doc.docId, mode)
+  if (ok) {
+    uiStore.hunkInspect = null
+    void refreshIncrementalDiff()
+  }
+}
+
+function attachDocument(doc: EditorDocument): void {
+  if (!editor) return
+  if (currentBoundDocId && currentBoundDocId !== doc.docId) {
+    savePaneViewState(props.pane, currentBoundDocId, editor)
+  }
+
+  const model = ensureMonacoModel(doc.docId, doc.content, doc.languageId)
+  suppressingChange = true
+  try {
+    if (editor.getModel() !== model) {
+      editor.setModel(model)
+    }
+    const restored = restorePaneViewState(props.pane, doc.docId, editor)
+    if (!restored) {
+      editor.setPosition({
+        lineNumber: Math.max(1, doc.cursorLine),
+        column: Math.max(1, doc.cursorColumn),
+      })
+      if (doc.scrollTop > 0) {
+        editor.setScrollTop(doc.scrollTop)
+      }
+    }
+  } finally {
+    suppressingChange = false
+  }
+  currentBoundDocId = doc.docId
+  lastJumpRecordedLine = doc.cursorLine
+  editor.updateOptions(buildEditorOptions())
+  applyBookmarkDecorations()
+  void refreshIncrementalDiff()
+  scheduleSpellCheck()
+  if (props.pane === docsStore.focusedPaneSlot) {
+    editor.focus()
+  }
+}
+
+function mountEditor(): void {
+  if (!editorHostRef.value) return
+  initMonacoOfflineEnvironment()
+
+  editor = monaco.editor.create(editorHostRef.value, buildEditorOptions())
+  registerPaneEditor(props.pane, editor)
+
+  // 监听编辑器内复制/剪切填充历史剪贴板
+  const domNode = editor.getDomNode()
+  const onCopyOrCut = () => {
+    if (!editor) return
+    const model = editor.getModel()
+    const sel = editor.getSelection()
+    if (model && sel && !sel.isEmpty()) {
+      pushClipboardHistory(model.getValueInRange(sel))
+    }
+  }
+  domNode?.addEventListener('copy', onCopyOrCut)
+  domNode?.addEventListener('cut', onCopyOrCut)
+
+  disposables.push(
+    {
+      dispose() {
+        domNode?.removeEventListener('copy', onCopyOrCut)
+        domNode?.removeEventListener('cut', onCopyOrCut)
+      },
+    },
+    editor.onDidFocusEditorText(() => {
+      setFocusedPane(props.pane)
+      docsStore.focusedPaneSlot = props.pane
+      docsStore.activeDocId = props.doc.docId
+    }),
+    editor.onDidChangeModelContent((ev) => {
+      if (suppressingChange || !editor) return
+      const model = editor.getModel()
+      if (!model) return
+      for (const ch of ev.changes) {
+        if (ch.text.length > 0 && ch.text.length <= 4 && !ev.isFlush) {
+          recordMacroInsert(ch.text)
+        }
+      }
+      docsStore.onContentChanged(props.doc.docId, model.getValue())
+      scheduleDiffRefresh()
+      scheduleSpellCheck()
+    }),
+    editor.onDidChangeCursorPosition((ev) => {
+      if (props.pane === docsStore.focusedPaneSlot || docsStore.activeDocId === props.doc.docId) {
+        props.doc.cursorLine = ev.position.lineNumber
+        props.doc.cursorColumn = ev.position.column
+      }
+      if (Math.abs(ev.position.lineNumber - lastJumpRecordedLine) >= 8) {
+        recordJumpLocation({
+          docId: props.doc.docId,
+          boundPath: props.doc.boundPath,
+          lineNumber: lastJumpRecordedLine,
+          column: 1,
+        })
+        lastJumpRecordedLine = ev.position.lineNumber
+      }
+    }),
+    editor.onDidChangeCursorSelection((ev) => {
+      const count = 1 + (ev.secondarySelections?.length ?? 0)
+      props.doc.selectionCount = count
+      const model = editor?.getModel()
+      const sels = editor?.getSelections()
+      if (model && sels) {
+        recordSoftSelection(props.doc.docId, model.getAlternativeVersionId(), sels)
+      }
+    }),
+    editor.onDidScrollChange((ev) => {
+      if (props.pane === 0) {
+        props.doc.scrollTop = Math.round(ev.scrollTop)
+      }
+    }),
+    // 点击左侧行差异槽标可弹出该差异块并一键还原
+    editor.onMouseDown((ev) => {
+      if (ev.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS) {
+        const line = ev.target.position?.lineNumber
+        if (line) {
+          const hunk = findHunkAtLine(line)
+          if (hunk) {
+            uiStore.hunkInspect = { docId: props.doc.docId, hunk }
+          }
+        }
+      }
+    }),
+  )
+
+  attachDocument(props.doc)
+}
+
+function disposeDiffEditor(): void {
+  if (diffEditor) {
+    diffEditor.dispose()
+    diffEditor = null
+  }
+  if (diffOriginalModel) {
+    diffOriginalModel.dispose()
+    diffOriginalModel = null
+  }
+  if (diffModifiedModel) {
+    diffModifiedModel.dispose()
+    diffModifiedModel = null
+  }
+}
+
+function mountDiffEditor(): void {
+  disposeDiffEditor()
+  if (!diffHostRef.value) return
+  const baseText = props.doc.externalConflict?.diskText ?? props.doc.diffBaseText
+  if (baseText === null) return
+  initMonacoOfflineEnvironment()
+  diffEditor = monaco.editor.createDiffEditor(diffHostRef.value, {
+    theme: isDark.value ? 'frostnote-dark' : 'frostnote-light',
+    readOnly: true,
+    automaticLayout: true,
+    renderSideBySide: true,
+    fontSize: 13,
+  })
+  diffOriginalModel = monaco.editor.createModel(baseText, props.doc.languageId)
+  diffModifiedModel = monaco.editor.createModel(props.doc.content, props.doc.languageId)
+  diffEditor.setModel({ original: diffOriginalModel, modified: diffModifiedModel })
+}
+
+watch(
+  () => props.doc.docId,
+  () => {
+    showDiffView.value = false
+    disposeDiffEditor()
+    attachDocument(props.doc)
+  },
+)
+
+watch(
+  () => props.doc.bookmarks,
+  () => {
+    applyBookmarkDecorations()
+    editor?.updateOptions(buildEditorOptions())
+  },
+  { deep: true },
+)
+
+watch(
+  () => [props.doc.diffBaseText, props.doc.diffBaseMode],
+  () => {
+    void refreshIncrementalDiff()
+    if (showDiffView.value) {
+      requestAnimationFrame(() => mountDiffEditor())
+    }
+  },
+)
+
+watch(
+  () => [settingsStore.settings.spellCheckEnabled, settingsStore.settings.spellUserDictionary],
+  () => scheduleSpellCheck(),
+  { deep: true },
+)
+
+watch(
+  [viewOpts, isDark],
+  () => {
+    if (editor) {
+      editor.updateOptions(buildEditorOptions())
+    }
+    if (diffEditor) {
+      monaco.editor.setTheme(isDark.value ? 'frostnote-dark' : 'frostnote-light')
+    }
+  },
+  { deep: true },
+)
+
+watch(showDiffView, (open) => {
+  if (open) {
+    requestAnimationFrame(() => mountDiffEditor())
+  } else {
+    disposeDiffEditor()
+  }
+})
+
+watch(
+  () => props.doc.externalConflict,
+  (conflict) => {
+    if (!conflict && props.doc.diffBaseMode === 'disk') {
+      showDiffView.value = false
+      disposeDiffEditor()
+    }
+  },
+)
+
+onMounted(() => {
+  mountEditor()
+})
+
+onBeforeUnmount(() => {
+  if (diffTimer) clearTimeout(diffTimer)
+  if (spellTimer) clearTimeout(spellTimer)
+  if (editor && currentBoundDocId) {
+    savePaneViewState(props.pane, currentBoundDocId, editor)
+  }
+  disposeDiffEditor()
+  for (const d of disposables) {
+    d.dispose()
+  }
+  disposables.length = 0
+  registerPaneEditor(props.pane, null)
+  if (editor) {
+    editor.dispose()
+    editor = null
+  }
+})
+
+async function overwriteDiskAnyway(): Promise<void> {
+  await docsStore.saveDocumentById(props.doc.docId, { forceOverwrite: true })
+}
+
+defineExpose({
+  inspectHunkAtCursor,
+  toggleFullDiffView: () => {
+    showDiffView.value = !showDiffView.value
+  },
+})
+</script>
+
+<template>
+  <div class="editor-pane" :class="{ 'plain-canvas': viewOpts.isPlainText }">
+    <!-- 外部修改冲突提示条 -->
+    <div v-if="doc.externalConflict" class="conflict-bar">
+      <span class="conflict-text">磁盘上的文件已被其他程序修改，已暂停自动保存以防覆盖。</span>
+      <div class="conflict-actions">
+        <button class="btn-quiet" @click="showDiffView = !showDiffView">
+          {{ showDiffView ? '返回编辑' : '查看差异' }}
+        </button>
+        <button class="btn-quiet" @click="docsStore.saveDocumentAs(doc.docId)">另存副本</button>
+        <button class="btn-quiet" @click="docsStore.revertDocumentToDisk(doc.docId)">重新载入</button>
+        <button class="btn-danger" @click="overwriteDiskAnyway">确认覆盖</button>
+      </div>
+    </div>
+
+    <!-- Git / 行级差异基线提示条（当用户切换到 Git HEAD / 暂存区 或打开逐块差异面板时显示） -->
+    <div
+      v-else-if="doc.diffBaseMode !== 'disk' || activeHunkInspect"
+      class="hunk-bar"
+    >
+      <div class="hunk-bar-top">
+        <span class="hunk-badge">
+          差异基线：{{ diffBaseLabel }}（共 {{ diffHunks.length }} 处差异块）
+        </span>
+        <div class="hunk-controls">
+          <button
+            class="mini-pill"
+            :class="{ active: doc.diffBaseMode === 'disk' }"
+            @click="switchDiffBase('disk')"
+          >
+            磁盘
+          </button>
+          <button
+            class="mini-pill"
+            :class="{ active: doc.diffBaseMode === 'git_index' }"
+            @click="switchDiffBase('git_index')"
+          >
+            暂存区
+          </button>
+          <button
+            class="mini-pill"
+            :class="{ active: doc.diffBaseMode === 'git_head' }"
+            @click="switchDiffBase('git_head')"
+          >
+            HEAD
+          </button>
+          <button class="btn-quiet" @click="showDiffView = !showDiffView">
+            {{ showDiffView ? '返回编辑' : '全文件对比' }}
+          </button>
+          <button
+            v-if="activeHunkInspect"
+            class="btn-primary"
+            @click="revertInspectedHunk(activeHunkInspect)"
+          >
+            还原此块
+          </button>
+          <button
+            v-if="activeHunkInspect"
+            class="btn-quiet"
+            @click="uiStore.hunkInspect = null"
+          >
+            收起
+          </button>
+        </div>
+      </div>
+
+      <div v-if="activeHunkInspect" class="hunk-preview">
+        <div v-for="(line, i) in activeHunkInspect.oldLines" :key="'old-' + i" class="hunk-old">
+          - {{ line }}
+        </div>
+        <div v-for="(line, i) in activeHunkInspect.newLines" :key="'new-' + i" class="hunk-new">
+          + {{ line }}
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showDiffView && (doc.externalConflict || doc.diffBaseText !== null)" class="diff-container">
+      <div class="diff-legend">
+        <span>左侧：{{ doc.externalConflict ? '磁盘最新内容' : diffBaseLabel }}</span>
+        <span>右侧：当前编辑内容</span>
+      </div>
+      <div ref="diffHostRef" class="diff-host" />
+    </div>
+
+    <div
+      v-show="!showDiffView"
+      ref="editorHostRef"
+      class="monaco-host"
+      :class="{ 'plain-inset': viewOpts.isPlainText && !viewOpts.lineNumbers }"
+    />
+  </div>
+</template>
+
+<style scoped>
+.editor-pane {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+
+.monaco-host {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+.monaco-host.plain-inset {
+  padding: 0 clamp(20px, 10vw, 130px);
+}
+
+.conflict-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--warning-soft);
+  border-bottom: 1px solid var(--border-hairline);
+  font-size: 12px;
+}
+
+.conflict-text {
+  color: var(--warning);
+  font-weight: 500;
+}
+
+.conflict-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hunk-bar {
+  background: var(--bg-statusbar);
+  border-bottom: 1px solid var(--border-hairline);
+  padding: 6px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hunk-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hunk-badge {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.hunk-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mini-pill {
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  border: 1px solid var(--border-control);
+  color: var(--text-secondary);
+}
+
+.mini-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--text-on-accent);
+}
+
+.hunk-preview {
+  max-height: 120px;
+  overflow-y: auto;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  user-select: text;
+}
+
+.hunk-old {
+  color: var(--danger);
+  white-space: pre-wrap;
+}
+
+.hunk-new {
+  color: #2f9e44;
+  white-space: pre-wrap;
+}
+
+.diff-container {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.diff-legend {
+  display: flex;
+  justify-content: space-around;
+  padding: 5px 12px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  background: var(--bg-statusbar);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.diff-host {
+  flex: 1;
+  min-height: 0;
+}
+</style>

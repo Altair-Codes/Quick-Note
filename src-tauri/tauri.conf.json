@@ -1,0 +1,96 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "FrostNote",
+  "version": "0.1.0",
+  "identifier": "com.songh.frostnote",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "FrostNote",
+        "width": 1120,
+        "height": 760,
+        "minWidth": 560,
+        "minHeight": 400,
+        "center": true,
+        "resizable": true,
+        "hiddenTitle": true,
+        "titleBarStyle": "Overlay",
+        "acceptFirstMouse": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' asset: https://asset.localhost; script-src 'self' 'unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:;"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "DeveloperTool",
+    "shortDescription": "FrostNote 独立离线文本与代码编辑器",
+    "fileAssociations": [
+      {
+        "ext": ["txt", "md", "markdown", "log", "ini", "conf", "env", "csv"],
+        "name": "Text Document",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "json",
+          "yaml",
+          "yml",
+          "toml",
+          "xml",
+          "sql",
+          "ts",
+          "tsx",
+          "js",
+          "jsx",
+          "mjs",
+          "cjs",
+          "vue",
+          "html",
+          "css",
+          "scss",
+          "rs",
+          "py",
+          "go",
+          "java",
+          "kt",
+          "swift",
+          "c",
+          "cpp",
+          "h",
+          "hpp",
+          "sh",
+          "zsh"
+        ],
+        "name": "Source Code",
+        "role": "Editor"
+      }
+    ],
+    "macOS": {
+      "minimumSystemVersion": "13.0"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"]
+      }
+    }
+  }
+}

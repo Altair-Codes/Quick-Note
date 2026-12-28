@@ -1,0 +1,29 @@
+[package]
+name = "frostnote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "FrostNote（手记）—— 独立、离线、极简且高效的桌面文本与代码编辑器"
+
+[lib]
+name = "frostnote_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+chrono.workspace = true
+dirs.workspace = true
+frostnote-core = { path = "../crates/frostnote-core" }
+frostnote-fs = { path = "../crates/frostnote-fs" }
+frostnote-workspace = { path = "../crates/frostnote-workspace" }
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+uuid.workspace = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2"

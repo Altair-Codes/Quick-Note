@@ -1,0 +1,85 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+static NEXT_WINDOW_SEQ: AtomicU32 = AtomicU32::new(2);
+
+pub fn configure_main_window<R: Runtime>(window: &WebviewWindow<R>) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = window.set_decorations(false);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+    }
+}
+
+/// 新建独立编辑窗口（P2 多窗口支持，双端一致外观，关闭时不退出主进程）。
+pub fn open_new_editor_window<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
+    let seq = NEXT_WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
+    let label = format!("main-{seq}");
+    let url = format!("index.html?window={label}");
+
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
+        .title("FrostNote")
+        .inner_size(1080.0, 720.0)
+        .min_inner_size(560.0, 400.0)
+        .center()
+        .resizable(true);
+
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .accept_first_mouse(true);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.decorations(false);
+    }
+
+    let win = builder
+        .build()
+        .map_err(|e| format!("无法创建新编辑窗口：{e}"))?;
+    let _ = win.set_focus();
+    Ok(label)
+}
+
+/// 打开或聚焦独立原生设置窗口（对齐 03-保存设置.png：无暗幕遮罩，macOS 原生交通灯 + 透明标题栏，Windows 无边框细标题栏）。
+pub fn open_or_focus_settings_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("settings") {
+        let _ = existing.show();
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let mut builder =
+        WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+            .title("手记设置")
+            .inner_size(880.0, 620.0)
+            .min_inner_size(720.0, 480.0)
+            .center()
+            .resizable(true);
+
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.decorations(false);
+    }
+
+    let win = builder
+        .build()
+        .map_err(|e| format!("无法创建设置窗口：{e}"))?;
+    let _ = win.set_focus();
+    Ok(())
+}

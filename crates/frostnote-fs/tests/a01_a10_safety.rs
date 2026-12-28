@@ -349,7 +349,10 @@ fn quick_ext_import_sanitized_json_and_atomic_write_roundtrip() {
     assert_eq!(preview.items.len(), 2);
     assert_eq!(
         preview.items[0].path,
-        tmp.path().join("Documents/工作记录").to_string_lossy()
+        tmp.path()
+            .join("Documents")
+            .join("工作记录")
+            .to_string_lossy()
     );
     let sample = tmp.path().join("roundtrip.txt");
     let out = atomic_replace_existing(

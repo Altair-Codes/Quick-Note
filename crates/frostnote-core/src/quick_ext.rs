@@ -43,7 +43,11 @@ fn expand_tilde(raw: &str, home_dir: &Path) -> PathBuf {
         .strip_prefix("~/")
         .or_else(|| trimmed.strip_prefix("~\\"))
     {
-        return home_dir.join(rest);
+        let mut out = home_dir.to_path_buf();
+        for seg in rest.split(['/', '\\']).filter(|s| !s.is_empty()) {
+            out.push(seg);
+        }
+        return out;
     }
     PathBuf::from(trimmed)
 }
@@ -140,11 +144,15 @@ mod tests {
                 ]
             }
         }"#;
-        let preview = parse_quick_ext_favorites_json(json, Path::new("/Users/tester")).unwrap();
+        let home = Path::new("/Users/tester");
+        let preview = parse_quick_ext_favorites_json(json, home).unwrap();
         assert_eq!(preview.items.len(), 2);
         assert_eq!(preview.skipped_count, 1);
         assert_eq!(preview.items[0].display_name, "工作记录");
-        assert_eq!(preview.items[0].path, "/Users/tester/Documents/工作记录");
+        assert_eq!(
+            preview.items[0].path,
+            home.join("Documents").join("工作记录").to_string_lossy()
+        );
         assert_eq!(preview.items[1].display_name, "项目文档");
     }
 }

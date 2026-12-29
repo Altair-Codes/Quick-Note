@@ -54,10 +54,23 @@ cargo test --workspace
 # 启动本地开发调试
 npm run tauri dev
 
+### 本地打包发布版安装包
+
+```bash
 # 本地打包发布版安装包
-./scripts/package-macos.sh   # macOS (.app / .dmg)
+./scripts/package-macos.sh   # macOS (.app / .dmg，含 Bundle 级签名与 codesign/hdiutil 强校验)
 npm run tauri build          # Windows (NSIS .exe / .msi) 或当前平台
 ```
+
+### macOS 首次安装说明
+
+本仓库当前开源直发版本采用完整的本地 Ad-hoc Bundle 签名（通过 `codesign --verify --deep --strict`），尚未经过 Apple Developer ID 公证。从浏览器下载 `.dmg` 并将 `FrostNote.app` 拖入「应用程序（`/Applications`）」后，如遇 macOS Gatekeeper 拦截下载隔离标记，可执行一次：
+
+```bash
+xattr -cr /Applications/FrostNote.app
+```
+
+或在 **系统设置 → 隐私与安全性** 底部点击「仍要打开」即可正常使用。
 
 ---
 

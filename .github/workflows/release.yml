@@ -62,14 +62,20 @@ jobs:
         include:
           - label: macos-aarch64
             os: macos-latest
-            args: '--target aarch64-apple-darwin --bundles dmg,app'
+            tauri_target: aarch64-apple-darwin
+            arch_suffix: aarch64
+            args: '--target aarch64-apple-darwin --bundles app'
             rust_target: aarch64-apple-darwin
           - label: macos-universal
             os: macos-latest
-            args: '--target universal-apple-darwin --bundles dmg,app'
+            tauri_target: universal-apple-darwin
+            arch_suffix: universal
+            args: '--target universal-apple-darwin --bundles app'
             rust_target: x86_64-apple-darwin
           - label: windows-x64
             os: windows-latest
+            tauri_target: x86_64-pc-windows-msvc
+            arch_suffix: x64
             args: '--target x86_64-pc-windows-msvc --bundles nsis,msi'
             rust_target: x86_64-pc-windows-msvc
 
@@ -105,12 +111,55 @@ jobs:
         with:
           args: ${{ matrix.args }}
 
+      - name: Sign, verify macOS .app bundle and build verified DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          APP_PATH="target/${{ matrix.tauri_target }}/release/bundle/macos/FrostNote.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Expected app bundle not found: $APP_PATH" >&2
+            exit 1
+          fi
+
+          # 清理可能残留的扩展属性并执行完整 Bundle 级代码签名（含 _CodeSignature/CodeResources）
+          xattr -cr "$APP_PATH"
+          codesign --force --deep --sign - "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          codesign -dv --verbose=4 "$APP_PATH"
+          lipo -info "$APP_PATH/Contents/MacOS/frostnote"
+
+          # 使用 ditto + hdiutil 制作干净的 DMG 并校验镜像完整性
+          STAGE_DIR="target/dmg-stage-${{ matrix.arch_suffix }}"
+          DMG_DIR="target/verified-dmg"
+          DMG_PATH="$DMG_DIR/FrostNote_${VERSION}_${{ matrix.arch_suffix }}.dmg"
+          rm -rf "$STAGE_DIR" "$DMG_DIR"
+          mkdir -p "$STAGE_DIR" "$DMG_DIR"
+          ditto "$APP_PATH" "$STAGE_DIR/FrostNote.app"
+          ln -s /Applications "$STAGE_DIR/Applications"
+
+          hdiutil create \
+            -volname "FrostNote ${VERSION}" \
+            -srcfolder "$STAGE_DIR" \
+            -ov \
+            -format UDZO \
+            "$DMG_PATH"
+          hdiutil verify "$DMG_PATH"
+
+          # 挂载只读复核 DMG 内部的 .app 签名完好无损
+          MNT_DIR="target/dmg-mnt-${{ matrix.arch_suffix }}"
+          mkdir -p "$MNT_DIR"
+          hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint "$MNT_DIR"
+          codesign --verify --deep --strict --verbose=2 "$MNT_DIR/FrostNote.app"
+          hdiutil detach "$MNT_DIR" -force
+
       - name: Upload macOS installers
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@v4
         with:
           name: FrostNote-${{ matrix.label }}
-          path: target/**/release/bundle/dmg/*.dmg
+          path: target/verified-dmg/*.dmg
           if-no-files-found: error
 
       - name: Upload Windows installers
@@ -153,12 +202,17 @@ jobs:
             "独立安装、严格纯离线、零遥测的 macOS / Windows 极简文本与代码编辑器。" \
             "" \
             "### 安装包说明" \
-            "- **macOS (Apple Silicon)**：\`*_aarch64.dmg\`" \
-            "- **macOS (Universal 通用版)**：\`*_universal.dmg\`" \
+            "- **macOS (Apple Silicon)**：\`*_aarch64.dmg\`（已完成 Bundle 级代码签名并通过 \`codesign --verify --deep --strict\` 与 \`hdiutil verify\` 校验）" \
+            "- **macOS (Universal 通用版)**：\`*_universal.dmg\`（同时支持 Apple Silicon 与 Intel Mac）" \
             "- **Windows x64 安装版**：\`*-setup.exe\` / \`*.msi\`" \
             "- **完整性校验**：\`SHA256SUMS.txt\`" \
             "" \
-            "> 提示：当前开源直发版本尚未经过 Apple Developer ID / Windows EV 代码签名公证，首次打开若系统拦截请在系统安全设置中允许运行。" \
+            "### macOS 首次打开说明（开源无付费公证版本）" \
+            "将 \`FrostNote.app\` 拖入「应用程序」后，若因通过浏览器下载带有 macOS 隔离标记而提示无法验证开发者或已损坏，可在终端执行一次以下命令解除下载隔离后直接打开：" \
+            "\`\`\`bash" \
+            "xattr -cr /Applications/FrostNote.app" \
+            "\`\`\`" \
+            "或在 **系统设置 → 隐私与安全性** 底部点击「仍要打开」。" \
             > release-notes.md
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG" final-release/* --clobber --repo "${{ github.repository }}"

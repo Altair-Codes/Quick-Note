@@ -53,13 +53,17 @@ cargo test --workspace
 
 # 启动本地开发调试
 npm run tauri dev
+```
 
 ### 本地打包发布版安装包
 
 ```bash
-# 本地打包发布版安装包
-./scripts/package-macos.sh   # macOS (.app / .dmg，含 Bundle 级签名与 codesign/hdiutil 强校验)
-npm run tauri build          # Windows (NSIS .exe / .msi) 或当前平台
+# macOS 双架构打包（默认同时产出 Apple Silicon aarch64.dmg 与 Intel x64.dmg，含签名与挂载复核）
+./scripts/package-macos.sh
+# 或指定单个目标：./scripts/package-macos.sh aarch64-apple-darwin / x86_64-apple-darwin
+
+# Windows (NSIS .exe / .msi) 或当前平台
+npm run tauri build
 ```
 
 ### macOS 首次安装说明

@@ -1,6 +1,6 @@
 {
   "name": "frost-note",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "description": "FrostNote（手记）—— 独立、离线、极简且高效的 macOS / Windows 文本与代码编辑器",
   "type": "module",

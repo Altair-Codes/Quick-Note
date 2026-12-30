@@ -48,8 +48,8 @@ jobs:
           cargo test --workspace
 
   test-macos:
-    name: Test (macos-14)
-    runs-on: macos-14
+    name: Test (macos-15)
+    runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -126,7 +126,7 @@ jobs:
   build-macos:
     name: Package (${{ matrix.label }})
     needs: test-macos
-    runs-on: macos-14
+    runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:

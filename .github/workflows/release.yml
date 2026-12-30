@@ -245,7 +245,7 @@ jobs:
           printf '%s\n' \
             "## FrostNote（手记）${TAG}" \
             "" \
-            "独立安装、严格纯离线、零遥测的 macOS / Windows 极简文本与代码编辑器（Bundle ID: \`com.quicknote.app\`）。" \
+            "独立安装、严格纯离线、零遥测的 macOS / Windows 极简文本与代码编辑器（Bundle ID: \`com.altair.quicknote\`）。" \
             "" \
             "### 安装包说明" \
             "- **macOS (Apple Silicon / ARM)**：\`*_aarch64.dmg\`（已完成 Bundle 级代码签名并通过 \`codesign --verify --deep --strict\` 与 \`hdiutil verify\` 校验）" \

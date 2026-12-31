@@ -7,6 +7,7 @@ import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
 import { executeCommand } from '../commands/registry'
 import { fileBadgeSpec } from '../editor/languages'
+import { formatMiddleEllipsisFilename } from '../editor/formats'
 import { ipc } from '../ipc/bridge'
 import type { EditorDocument, LayoutMode } from '../types/models'
 
@@ -86,6 +87,15 @@ function closeContextMenu(): void {
 const contextDoc = computed(() =>
   contextMenu.value ? docsStore.docs.find((d) => d.docId === contextMenu.value!.docId) ?? null : null,
 )
+
+const singleDisplayTitle = computed(() => {
+  if (!activeDoc.value) return '未命名'
+  return formatMiddleEllipsisFilename(activeDoc.value.title, 38)
+})
+
+function tabDisplayLabel(title: string): string {
+  return formatMiddleEllipsisFilename(title, 22)
+}
 
 function onTabClick(ev: MouseEvent, docId: string): void {
   docsStore.handleTabClick(docId, {
@@ -249,8 +259,8 @@ async function winClose(): Promise<void> {
             :title="activeDoc.boundPath || activeDoc.title"
             @click.stop="openSingleTitleMenu"
           >
-            <span class="doc-name">{{ activeDoc.title }}</span>
-            <span v-if="docsStore.isDirty(activeDoc)" class="dirty-dot" title="有未保存改动" />
+            <span class="doc-name">{{ singleDisplayTitle }}</span>
+            <span v-if="docsStore.isDirty(activeDoc)" class="edited-hint">· 已编辑</span>
             <Icon name="chevron-down" :size="12" class="disclosure-chevron" />
           </button>
         </div>
@@ -298,7 +308,7 @@ async function winClose(): Promise<void> {
               @blur="commitRename"
               @click.stop
             />
-            <span v-else class="tab-label">{{ doc.title }}</span>
+            <span v-else class="tab-label">{{ tabDisplayLabel(doc.title) }}</span>
 
             <span v-if="doc.pinned" class="pin-mark" title="已固定">
               <Icon name="pin" :size="11" />
@@ -390,6 +400,7 @@ async function winClose(): Promise<void> {
         <div v-if="uiStore.moreMenuOpen" class="floating-menu more-menu" @click.stop>
           <button class="menu-row" @click="runAndCloseMore('file.save')">保存</button>
           <button class="menu-row" @click="runAndCloseMore('file.saveAs')">另存为…</button>
+          <button class="menu-row" @click="runAndCloseMore('file.saveCopy')">保存副本…</button>
           <button class="menu-row" @click="runAndCloseMore('window.new')">新建窗口</button>
           <div class="menu-divider" />
           <button class="menu-row" @click="runAndCloseMore('file.open')">打开文件…</button>
@@ -436,8 +447,11 @@ async function winClose(): Promise<void> {
       @click.stop
     >
       <button class="menu-row" @click="startRename(contextDoc)">重命名…</button>
-      <button class="menu-row" @click="docsStore.saveDocumentAs(contextDoc.docId); closeContextMenu()">
+      <button class="menu-row" @click="docsStore.requestManualSave(contextDoc.docId, 'save_as'); closeContextMenu()">
         另存为…
+      </button>
+      <button class="menu-row" @click="docsStore.requestManualSave(contextDoc.docId, 'save_copy'); closeContextMenu()">
+        保存副本…
       </button>
       <button v-if="contextDoc.boundPath" class="menu-row" @click="copyDocPath(contextDoc)">
         复制文件路径
@@ -535,6 +549,14 @@ async function winClose(): Promise<void> {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.edited-hint {
+  margin-left: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .disclosure-chevron {

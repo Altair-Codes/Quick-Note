@@ -12,10 +12,17 @@ import {
   serializeShortcutSteps,
 } from './commands/keymap'
 import { SUPPORTED_LANGUAGES, getLanguageLabel } from './editor/languages'
+import {
+  getPinnedSaveFormats,
+  getSaveFormatById,
+  normalizeClientExtension,
+  SAVE_FORMAT_CATEGORY_LABELS,
+  SAVE_FORMATS,
+  type SaveFormatCategory,
+} from './editor/formats'
 import type {
   EncodingSpec,
   FavoriteFolder,
-  FirstSaveMode,
   LanguageCapability,
   LineEnding,
   NamingRule,
@@ -34,6 +41,7 @@ const nextPathPreview = ref('')
 const importPreview = ref<QuickExtFilePreviewResponse | null>(null)
 const statusBanner = ref<{ text: string; isError: boolean } | null>(null)
 const capabilities = ref<LanguageCapability[]>([])
+const advancedSaveExpanded = ref(false)
 
 // 排除规则、词典、代码片段表单状态
 const excludeInput = ref('')
@@ -130,6 +138,27 @@ const languageOverrideEntries = computed(() =>
   Object.entries(s.value.appearance.languageOverrides),
 )
 
+const pinnedSaveFormats = computed(() => getPinnedSaveFormats())
+
+const groupedSaveFormats = computed(() => {
+  const pinnedIds = new Set(pinnedSaveFormats.value.map((f) => f.id))
+  const order: SaveFormatCategory[] = ['writing', 'data', 'markup_config', 'web', 'source', 'ops']
+  return order
+    .map((key) => ({
+      key,
+      label: SAVE_FORMAT_CATEGORY_LABELS[key],
+      items: SAVE_FORMATS.filter((f) => f.category === key && !pinnedIds.has(f.id)),
+    }))
+    .filter((g) => g.items.length > 0)
+})
+
+const selectedDefaultFormatId = computed(() => {
+  if (s.value.defaultFormatId) return s.value.defaultFormatId
+  const ext = normalizeClientExtension(s.value.defaultExtension).toLowerCase()
+  const matched = SAVE_FORMATS.find((f) => f.preferredExt.toLowerCase() === ext)
+  return matched ? matched.id : 'custom'
+})
+
 const autoSaveSelectValue = computed(() => {
   const m = s.value.autoSaveBoundFiles
   if (m.mode === 'off') return 'off'
@@ -170,6 +199,7 @@ watch(
     s.value.namingRule,
     s.value.namingPrefix,
     s.value.namingDateFormat,
+    s.value.defaultFormatId,
     s.value.defaultExtension,
   ],
   () => void refreshPreview(),
@@ -253,9 +283,9 @@ async function revealDefaultDirectory(): Promise<void> {
   }
 }
 
-async function setFirstSaveMode(val: FirstSaveMode): Promise<void> {
+async function toggleAlwaysShowSavePanel(): Promise<void> {
   await settingsStore.updateSettings((d) => {
-    d.firstSaveMode = val
+    d.alwaysShowSavePanel = !d.alwaysShowSavePanel
   })
 }
 
@@ -265,9 +295,26 @@ async function setNamingRule(val: NamingRule): Promise<void> {
   })
 }
 
-async function setDefaultExtension(ext: string): Promise<void> {
+async function setDefaultFormatId(nextId: string): Promise<void> {
   await settingsStore.updateSettings((d) => {
-    d.defaultExtension = ext.trim().replace(/^\.+/, '') || 'txt'
+    d.defaultFormatId = nextId
+    if (nextId === 'exact') {
+      d.defaultExtension = ''
+    } else if (nextId !== 'custom') {
+      const meta = getSaveFormatById(nextId)
+      if (meta) {
+        d.defaultExtension = meta.preferredExt
+      }
+    }
+  })
+  notify('已更新默认格式（仅影响后续新文档的预选格式，不会改动已打开或已保存文档）')
+}
+
+async function setDefaultExtension(ext: string): Promise<void> {
+  const clean = normalizeClientExtension(ext)
+  await settingsStore.updateSettings((d) => {
+    d.defaultFormatId = 'custom'
+    d.defaultExtension = clean || 'txt'
   })
 }
 
@@ -556,9 +603,9 @@ async function closeSettingsWindow(): Promise<void> {
       </div>
 
       <div class="settings-scroll">
-        <!-- 1. 文件与保存 -->
+        <!-- 1. 文件与保存（首屏精简 4 项主设置 + 可展开编码/换行/命名高级区） -->
         <template v-if="activeTab === 'save'">
-          <h2 class="group-heading">新建文档</h2>
+          <h2 class="group-heading">文件与保存</h2>
           <section class="grouped-card">
             <div class="pref-row">
               <div class="pref-label">默认目录</div>
@@ -578,60 +625,23 @@ async function closeSettingsWindow(): Promise<void> {
             </div>
 
             <div class="pref-row">
-              <div class="pref-label">首次保存</div>
-              <div class="pref-control">
-                <select
-                  :value="s.firstSaveMode"
-                  @change="setFirstSaveMode(($event.target as HTMLSelectElement).value as FirstSaveMode)"
-                >
-                  <option value="auto_name_direct">自动命名并直接保存</option>
-                  <option value="prompt_file_name">仅输入文件名后回车</option>
-                  <option value="system_save_dialog">每次打开系统保存框</option>
-                </select>
+              <div class="pref-label">
+                <span>首次保存</span>
+                <span class="muted-text">新稿按 {{ isMac ? '⌘S' : 'Ctrl+S' }} 时先确认名称、位置与格式</span>
               </div>
-            </div>
-
-            <div class="pref-row">
-              <div class="pref-label">命名规则</div>
               <div class="pref-control">
-                <select
-                  :value="s.namingRule"
-                  @change="setNamingRule(($event.target as HTMLSelectElement).value as NamingRule)"
-                >
-                  <option value="timestamp">本地时间（不泄露正文）</option>
-                  <option value="first_non_empty_line">首个非空行</option>
-                  <option value="custom_template">自定义前缀与日期格式</option>
-                  <option value="sequential">递增编号</option>
-                </select>
-              </div>
-            </div>
-
-            <div v-if="s.namingRule === 'custom_template' || s.namingRule === 'sequential'" class="pref-row">
-              <div class="pref-label">前缀与格式</div>
-              <div class="pref-control">
-                <input
-                  type="text"
-                  :value="s.namingPrefix"
-                  style="width: 110px"
-                  placeholder="前缀"
-                  @change="
-                    settingsStore.updateSettings(
-                      (d) => (d.namingPrefix = ($event.target as HTMLInputElement).value),
-                    )
-                  "
-                />
-                <input
-                  v-if="s.namingRule === 'custom_template'"
-                  type="text"
-                  :value="s.namingDateFormat"
-                  style="width: 170px"
-                  placeholder="%Y-%m-%d %H-%M-%S"
-                  @change="
-                    settingsStore.updateSettings(
-                      (d) => (d.namingDateFormat = ($event.target as HTMLInputElement).value),
-                    )
-                  "
-                />
+                <label class="inline-switch-label">
+                  <span>每次手动保存都显示格式</span>
+                  <button
+                    role="switch"
+                    :aria-checked="s.alwaysShowSavePanel"
+                    class="native-switch"
+                    :class="{ checked: s.alwaysShowSavePanel }"
+                    @click="toggleAlwaysShowSavePanel"
+                  >
+                    <span class="native-switch-thumb" />
+                  </button>
+                </label>
               </div>
             </div>
 
@@ -639,43 +649,33 @@ async function closeSettingsWindow(): Promise<void> {
               <div class="pref-label">默认格式</div>
               <div class="pref-control">
                 <select
-                  :value="['txt', 'md', 'json', 'sql'].includes(s.defaultExtension) ? s.defaultExtension : 'custom'"
-                  @change="
-                    ($event.target as HTMLSelectElement).value !== 'custom' &&
-                      setDefaultExtension(($event.target as HTMLSelectElement).value)
-                  "
+                  :value="selectedDefaultFormatId"
+                  @change="setDefaultFormatId(($event.target as HTMLSelectElement).value)"
                 >
-                  <option value="txt">纯文本 (.txt)</option>
-                  <option value="md">Markdown (.md)</option>
-                  <option value="json">JSON (.json)</option>
-                  <option value="sql">SQL (.sql)</option>
-                  <option value="custom">自定义扩展名</option>
+                  <optgroup label="常用格式">
+                    <option v-for="fmt in pinnedSaveFormats" :key="fmt.id" :value="fmt.id">
+                      {{ fmt.label }} (.{{ fmt.preferredExt }})
+                    </option>
+                  </optgroup>
+                  <optgroup v-for="grp in groupedSaveFormats" :key="grp.key" :label="grp.label">
+                    <option v-for="fmt in grp.items" :key="fmt.id" :value="fmt.id">
+                      {{ fmt.label }} ({{ fmt.preferredExt ? `.${fmt.preferredExt}` : fmt.exactFilenames?.[0] || '' }})
+                    </option>
+                  </optgroup>
+                  <optgroup label="其他">
+                    <option value="custom">自定义扩展名…</option>
+                    <option value="exact">保留完整文件名（不补后缀）</option>
+                  </optgroup>
                 </select>
                 <input
+                  v-if="selectedDefaultFormatId === 'custom'"
                   type="text"
                   :value="s.defaultExtension"
-                  style="width: 68px"
+                  style="width: 86px"
+                  placeholder="如 abc"
                   title="自定义默认扩展名"
                   @change="setDefaultExtension(($event.target as HTMLInputElement).value)"
                 />
-                <select
-                  :value="s.defaultEncoding"
-                  title="默认编码"
-                  @change="setDefaultEncoding(($event.target as HTMLSelectElement).value as EncodingSpec)"
-                >
-                  <option value="utf8">UTF-8</option>
-                  <option value="utf8_bom">UTF-8 BOM</option>
-                  <option value="gb18030">GB18030</option>
-                  <option value="utf16_le">UTF-16 LE</option>
-                </select>
-                <select
-                  :value="s.defaultLineEnding"
-                  title="默认换行符"
-                  @change="setDefaultLineEnding(($event.target as HTMLSelectElement).value as LineEnding)"
-                >
-                  <option value="lf">LF</option>
-                  <option value="crlf">CRLF</option>
-                </select>
               </div>
             </div>
 
@@ -693,28 +693,114 @@ async function closeSettingsWindow(): Promise<void> {
                 </button>
               </div>
             </div>
-
-            <div class="pref-row">
-              <div class="pref-label">自动写回正式文件</div>
-              <div class="pref-control">
-                <select
-                  :value="autoSaveSelectValue"
-                  @change="setAutoSaveMode(($event.target as HTMLSelectElement).value)"
-                >
-                  <option value="off">关闭（仅手动 ⌘S / Ctrl+S 保存）</option>
-                  <option value="delay">停止输入 2 秒后自动写回</option>
-                  <option value="blur">窗口失焦时自动写回</option>
-                </select>
-              </div>
-            </div>
           </section>
 
           <p class="group-caption">
-            下一篇新稿保存路径预览：<code class="preview-path">{{ nextPathPreview }}</code>
+            新稿预填路径示例：<code class="preview-path">{{ nextPathPreview }}</code>
+            · 修改默认格式仅决定后续新稿保存面板的预选项，不会批量改变已打开文档。
             <span v-if="!s.keepDrafts" class="warn-caption">
-              · 已关闭本地草稿保留：意外退出时无法恢复未保存的修改。
+              · 已关闭本地草稿保留：意外退出时无法恢复未保存修改。
             </span>
           </p>
+
+          <!-- 可展开高级保存区：编码、换行、候选命名与自动写回 -->
+          <div class="disclosure-wrap">
+            <button
+              type="button"
+              class="disclosure-toggle"
+              @click="advancedSaveExpanded = !advancedSaveExpanded"
+            >
+              <Icon :name="advancedSaveExpanded ? 'chevron-down' : 'chevron-right'" :size="12" />
+              <span>编码、换行、命名与高级保存选项</span>
+            </button>
+
+            <section v-if="advancedSaveExpanded" class="grouped-card" style="margin-top: 8px">
+              <div class="pref-row">
+                <div class="pref-label">默认编码与换行符</div>
+                <div class="pref-control">
+                  <select
+                    :value="s.defaultEncoding"
+                    title="默认编码"
+                    @change="setDefaultEncoding(($event.target as HTMLSelectElement).value as EncodingSpec)"
+                  >
+                    <option value="utf8">UTF-8</option>
+                    <option value="utf8_bom">UTF-8 BOM</option>
+                    <option value="gb18030">GB18030</option>
+                    <option value="gbk">GBK</option>
+                    <option value="utf16_le">UTF-16 LE</option>
+                    <option value="utf16_be">UTF-16 BE</option>
+                    <option value="windows1252">Windows-1252</option>
+                  </select>
+                  <select
+                    :value="s.defaultLineEnding"
+                    title="默认换行符"
+                    @change="setDefaultLineEnding(($event.target as HTMLSelectElement).value as LineEnding)"
+                  >
+                    <option value="lf">LF (macOS / Linux)</option>
+                    <option value="crlf">CRLF (Windows)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="pref-row">
+                <div class="pref-label">候选文件名规则</div>
+                <div class="pref-control">
+                  <select
+                    :value="s.namingRule"
+                    @change="setNamingRule(($event.target as HTMLSelectElement).value as NamingRule)"
+                  >
+                    <option value="timestamp">本地时间（不泄露正文）</option>
+                    <option value="first_non_empty_line">首个非空行</option>
+                    <option value="custom_template">自定义前缀与日期格式</option>
+                    <option value="sequential">递增编号</option>
+                  </select>
+                </div>
+              </div>
+
+              <div v-if="s.namingRule === 'custom_template' || s.namingRule === 'sequential'" class="pref-row">
+                <div class="pref-label">前缀与格式</div>
+                <div class="pref-control">
+                  <input
+                    type="text"
+                    :value="s.namingPrefix"
+                    style="width: 110px"
+                    placeholder="前缀"
+                    @change="
+                      settingsStore.updateSettings(
+                        (d) => (d.namingPrefix = ($event.target as HTMLInputElement).value),
+                      )
+                    "
+                  />
+                  <input
+                    v-if="s.namingRule === 'custom_template'"
+                    type="text"
+                    :value="s.namingDateFormat"
+                    style="width: 170px"
+                    placeholder="%Y-%m-%d %H-%M-%S"
+                    @change="
+                      settingsStore.updateSettings(
+                        (d) => (d.namingDateFormat = ($event.target as HTMLInputElement).value),
+                      )
+                    "
+                  />
+                </div>
+              </div>
+
+              <div class="pref-row">
+                <div class="pref-label">已绑定文件自动写回</div>
+                <div class="pref-control">
+                  <select
+                    :value="autoSaveSelectValue"
+                    @change="setAutoSaveMode(($event.target as HTMLSelectElement).value)"
+                  >
+                    <option value="off">关闭（仅手动保存）</option>
+                    <option value="delay">停止输入 2 秒后自动写回</option>
+                    <option value="blur">窗口失焦时自动写回</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+          </div>
 
           <h2 class="group-heading">快捷扩展与常用目录</h2>
           <section class="grouped-card">
@@ -1401,6 +1487,34 @@ async function closeSettingsWindow(): Promise<void> {
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+.inline-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.disclosure-wrap {
+  margin-top: 14px;
+}
+
+.disclosure-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.disclosure-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .preview-path {

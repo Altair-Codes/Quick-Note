@@ -36,6 +36,11 @@ const targetFolderLabel = computed(() => {
   return explicit ? basenameOf(explicit) : settingsStore.effectiveDefaultSaveDirName
 })
 
+const folderDisplayText = computed(() => {
+  if (!doc.value) return ''
+  return doc.value.boundPath ? targetFolderLabel.value : `将存到 ${targetFolderLabel.value}`
+})
+
 const encodingLabel = computed(() => {
   const enc = doc.value?.encoding ?? 'utf8'
   return ENCODING_OPTIONS.find((e) => e.value === enc)?.label ?? 'UTF-8'
@@ -45,17 +50,25 @@ const lineEndingLabel = computed(() => (doc.value?.lineEnding === 'crlf' ? 'CRLF
 
 const isPlain = computed(() => (doc.value ? isPlainTextLanguage(doc.value.languageId) : true))
 
+/**
+ * 严格根据实际落盘版本与草稿回执展示保存状态，绝不产生虚假“草稿已保留”。
+ */
 const statusDisplay = computed<{ kind: 'saved' | 'draft' | 'saving' | 'error' | 'idle'; text: string }>(() => {
   const d = doc.value
   if (!d) return { kind: 'idle', text: '' }
   if (d.saveStatus === 'saving') return { kind: 'saving', text: '正在保存…' }
   if (d.saveStatus === 'error') return { kind: 'error', text: '保存失败' }
   if (d.boundPath && !docsStore.isDirty(d)) return { kind: 'saved', text: '已保存' }
-  if (d.saveStatus === 'draft_saved') return { kind: 'draft', text: '草稿已保留' }
+  if (
+    d.saveStatus === 'draft_saved' &&
+    d.draftSavedRevision !== null &&
+    d.draftSavedRevision === d.revision &&
+    docsStore.isDirty(d)
+  ) {
+    return { kind: 'draft', text: '草稿已保留' }
+  }
   if (docsStore.isDirty(d)) {
-    return settingsStore.settings.keepDrafts
-      ? { kind: 'draft', text: '草稿已保留' }
-      : { kind: 'idle', text: '未保存' }
+    return { kind: 'idle', text: '未保存' }
   }
   return { kind: 'idle', text: '' }
 })
@@ -66,10 +79,27 @@ function toggleFolderPopover(): void {
   uiStore.folderPopoverOpen = next
 }
 
+function toggleLanguageMenu(): void {
+  const next = !uiStore.languageMenuOpen
+  uiStore.closePopovers()
+  uiStore.languageMenuOpen = next
+}
+
 function toggleEncodingPopover(): void {
   const next = !uiStore.encodingPopoverOpen
   uiStore.closePopovers()
   uiStore.encodingPopoverOpen = next
+}
+
+function openLanguagePicker(): void {
+  uiStore.languageMenuOpen = false
+  uiStore.openPalette('language')
+}
+
+async function triggerSaveAsOtherFormat(): Promise<void> {
+  uiStore.languageMenuOpen = false
+  if (!doc.value) return
+  await docsStore.requestManualSave(doc.value.docId, 'save_as')
 }
 
 function openErrorRecovery(): void {
@@ -104,15 +134,15 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
   <footer class="statusbar">
     <FolderPopover v-if="uiStore.folderPopoverOpen" />
 
-    <!-- 左侧：Git 分支 / 目标目录选择器 + 实时保存状态 -->
+    <!-- 左侧：位置与实盘状态 -->
     <div class="status-left">
       <button
         v-if="workspace.gitBranch"
-        class="status-btn git-chip"
+        class="status-btn git-chip hide-narrow"
         title="点击与 Git HEAD 对比当前文档差异"
         @click.stop="executeCommand('diff.compareGitHead')"
       >
-        <Icon name="git-branch" :size="13" />
+        <Icon name="git-branch" :size="12" />
         <span>{{ workspace.gitBranch }}</span>
       </button>
 
@@ -120,15 +150,12 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
         v-if="doc"
         class="status-btn folder-btn"
         :class="{ active: uiStore.folderPopoverOpen }"
-        :title="doc.boundPath ? '查看文件位置' : '选择本篇保存目录'"
+        :title="doc.boundPath ? doc.boundPath : '选择本篇保存目录'"
         @click.stop="toggleFolderPopover"
       >
-        <Icon name="folder" :size="14" class="folder-accent" />
-        <span class="folder-name">{{ targetFolderLabel }}</span>
+        <span class="folder-name">{{ folderDisplayText }}</span>
         <Icon name="chevron-down" :size="11" class="chev-muted" />
       </button>
-
-      <span v-if="statusDisplay.text" class="status-sep" />
 
       <button
         v-if="statusDisplay.kind === 'error'"
@@ -136,20 +163,15 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
         :title="doc?.saveError || '点击查看保存错误并重试'"
         @click.stop="openErrorRecovery"
       >
-        <Icon name="warning" :size="13" />
+        <Icon name="warning" :size="12" />
         <span>{{ statusDisplay.text }}</span>
       </button>
       <span v-else-if="statusDisplay.text" class="status-state" :class="statusDisplay.kind">
-        <Icon
-          v-if="statusDisplay.kind === 'saved' || statusDisplay.kind === 'draft'"
-          name="check"
-          :size="12"
-        />
         <span>{{ statusDisplay.text }}</span>
       </span>
     </div>
 
-    <!-- 右侧：行列跳转 / 书签 / 语言 / 编码与换行 -->
+    <!-- 右侧：纯文本选区字数 / 代码行列 / 语言格式菜单 / 编码与换行 -->
     <div v-if="doc" class="status-right">
       <button
         v-if="doc.bookmarks.length > 0"
@@ -160,31 +182,49 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
         书签 {{ doc.bookmarks.length }}
       </button>
 
-      <button
-        v-if="doc.selectionCount > 1"
-        class="status-btn hide-narrow"
-        title="当前多光标数量"
+      <span
+        v-if="isPlain && doc.selectedCharCount > 0"
+        class="status-metric hide-narrow"
+        title="当前选中字符数"
       >
-        {{ doc.selectionCount }} 处光标
-      </button>
+        已选 {{ doc.selectedCharCount }} 字
+      </span>
 
       <button
+        v-else-if="!isPlain"
         class="status-btn hide-narrow"
         title="点击跳转到指定行 (Ctrl+G)"
         @click.stop="uiStore.openPalette('goto_line')"
       >
-        第 {{ doc.cursorLine }} 行 第 {{ doc.cursorColumn }} 列
+        <template v-if="doc.selectionCount > 1">{{ doc.selectionCount }} 处光标 · </template>
+        第 {{ doc.cursorLine }} 行，第 {{ doc.cursorColumn }} 列
       </button>
 
-      <button
-        class="status-btn"
-        title="点击切换语法高亮"
-        @click.stop="uiStore.openPalette('language')"
-      >
-        {{ getLanguageLabel(doc.languageId) }}
-      </button>
+      <!-- 语言/格式入口（窄窗下始终保留）：提供“切换语法”和“另存为其他格式…” -->
+      <div class="popover-anchor">
+        <button
+          class="status-btn format-btn"
+          :class="{ active: uiStore.languageMenuOpen }"
+          title="切换语法高亮或另存为其他格式"
+          @click.stop="toggleLanguageMenu"
+        >
+          <span>{{ getLanguageLabel(doc.languageId) }}</span>
+          <Icon name="chevron-down" :size="10" class="chev-muted" />
+        </button>
 
-      <div class="encoding-anchor">
+        <div v-if="uiStore.languageMenuOpen" class="status-popover lang-popover" @click.stop>
+          <button class="enc-row" @click="openLanguagePicker">
+            <span>切换语法高亮…</span>
+          </button>
+          <button class="enc-row" @click="triggerSaveAsOtherFormat">
+            <span>另存为其他格式…</span>
+          </button>
+          <div class="popover-footnote">切换语法不更改磁盘文件后缀</div>
+        </div>
+      </div>
+
+      <!-- 编码与换行 -->
+      <div class="popover-anchor hide-xs">
         <button
           class="status-btn"
           :class="{ active: uiStore.encodingPopoverOpen }"
@@ -197,7 +237,7 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
           }}</span>
         </button>
 
-        <div v-if="uiStore.encodingPopoverOpen" class="encoding-popover" @click.stop>
+        <div v-if="uiStore.encodingPopoverOpen" class="status-popover encoding-popover" @click.stop>
           <div class="enc-section">换行符</div>
           <div class="enc-eol-row">
             <button
@@ -225,7 +265,7 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
             @click="applyEncoding(opt.value)"
           >
             <span>{{ opt.label }}</span>
-            <Icon v-if="doc.encoding === opt.value" name="check" :size="13" class="enc-check" />
+            <Icon v-if="doc.encoding === opt.value" name="check" :size="12" class="enc-check" />
           </button>
 
           <template v-if="doc.boundPath">
@@ -255,10 +295,10 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
   align-items: center;
   justify-content: space-between;
   height: var(--statusbar-height);
-  padding: 0 12px;
+  padding: 0 10px;
   background: var(--bg-statusbar);
   border-top: 1px solid var(--border-hairline);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-secondary);
   flex-shrink: 0;
   z-index: 25;
@@ -272,23 +312,17 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
   min-width: 0;
 }
 
-.status-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text-secondary);
-}
-
 .status-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 7px;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
   border-radius: 5px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-secondary);
   transition: background-color 0.1s ease, color 0.1s ease;
+  white-space: nowrap;
 }
 
 .status-btn:hover,
@@ -297,12 +331,14 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
   color: var(--text-primary);
 }
 
-.folder-accent {
-  color: var(--accent);
+.status-metric {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .folder-name {
-  max-width: 150px;
+  max-width: 170px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -312,18 +348,13 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
   color: var(--text-muted);
 }
 
-.status-sep {
-  width: 1px;
-  height: 12px;
-  background: var(--border-hairline);
-}
-
 .status-state {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
-  color: var(--text-secondary);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .status-state.saving {
@@ -337,25 +368,41 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
 }
 
 .eol-tag {
-  margin-left: 6px;
+  margin-left: 4px;
 }
 
-.encoding-anchor {
+.popover-anchor {
   position: relative;
 }
 
-.encoding-popover {
+.status-popover {
   position: absolute;
   right: 0;
-  bottom: 30px;
-  width: 224px;
-  padding: 8px;
-  border-radius: 12px;
+  bottom: 26px;
+  padding: 6px;
+  border-radius: 10px;
   background: var(--bg-popover);
   border: 1px solid var(--border-popover);
   box-shadow: var(--shadow-popover);
   backdrop-filter: blur(20px);
   z-index: 170;
+}
+
+.lang-popover {
+  width: 184px;
+}
+
+.encoding-popover {
+  width: 224px;
+  padding: 8px;
+}
+
+.popover-footnote {
+  margin-top: 4px;
+  padding: 4px 8px 2px;
+  border-top: 1px solid var(--border-hairline);
+  font-size: 10.5px;
+  color: var(--text-muted);
 }
 
 .enc-section {
@@ -397,6 +444,7 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
   border-radius: 6px;
   font-size: 12px;
   color: var(--text-primary);
+  text-align: left;
 }
 
 .enc-row:hover {
@@ -418,8 +466,14 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
   background: var(--border-hairline);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 680px) {
   .hide-narrow {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .hide-xs {
     display: none;
   }
 }

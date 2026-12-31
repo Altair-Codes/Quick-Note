@@ -54,29 +54,39 @@ pub struct DecodedText {
     pub encoding: EncodingSpec,
     pub line_ending: LineEnding,
     pub had_replacement: bool,
+    pub has_mixed_line_endings: bool,
 }
 
-pub fn detect_line_ending(raw_text: &str) -> LineEnding {
+pub fn detect_line_ending_details(raw_text: &str) -> (LineEnding, bool) {
     let mut crlf_count = 0usize;
     let mut lf_only_count = 0usize;
+    let mut cr_only_count = 0usize;
     let bytes = raw_text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
-            crlf_count += 1;
-            i += 2;
-            continue;
-        }
-        if bytes[i] == b'\n' {
+        if bytes[i] == b'\r' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                crlf_count += 1;
+                i += 2;
+                continue;
+            }
+            cr_only_count += 1;
+        } else if bytes[i] == b'\n' {
             lf_only_count += 1;
         }
         i += 1;
     }
-    if crlf_count > 0 && crlf_count >= lf_only_count {
+    let mixed = (crlf_count > 0 && lf_only_count > 0) || cr_only_count > 0;
+    let dominant = if crlf_count > 0 && crlf_count >= lf_only_count {
         LineEnding::Crlf
     } else {
         LineEnding::Lf
-    }
+    };
+    (dominant, mixed)
+}
+
+pub fn detect_line_ending(raw_text: &str) -> LineEnding {
+    detect_line_ending_details(raw_text).0
 }
 
 pub fn normalize_to_lf(raw_text: &str) -> String {
@@ -119,13 +129,14 @@ pub fn decode_bytes(bytes: &[u8], forced: Option<EncodingSpec>) -> DecodedText {
         }
     };
 
-    let line_ending = detect_line_ending(&raw_text);
+    let (line_ending, has_mixed_line_endings) = detect_line_ending_details(&raw_text);
     let text = normalize_to_lf(&raw_text);
     DecodedText {
         text,
         encoding,
         line_ending,
         had_replacement,
+        has_mixed_line_endings,
     }
 }
 

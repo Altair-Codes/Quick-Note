@@ -5,15 +5,17 @@ use std::sync::atomic::Ordering;
 
 use chrono::Local;
 use frostnote_core::{
-    compute_line_diff, encode_text_strict, generate_auto_filename, parse_quick_ext_favorites_json,
-    preview_next_save_path, resolve_save_target, revert_single_hunk, AppSettings, DiffHunk,
-    EncodingSpec, FavoriteFolder, LineEnding, SaveOrigin, SaveTargetDecision,
+    compute_line_diff, encode_text_strict, generate_auto_filename, generate_candidate_stem,
+    parse_quick_ext_favorites_json, preview_next_save_path, resolve_save_target,
+    revert_single_hunk, AppSettings, DiffHunk, EncodingSpec, FavoriteFolder, LineEnding,
+    NamingRule, SaveOrigin, SaveTargetDecision,
 };
 use frostnote_fs::{
-    atomic_replace_existing, check_external_change, create_exclusive_auto_named,
-    create_exclusive_explicit, inspect_file_size, read_file_document, read_large_file_chunk,
-    save_document_bytes, search_large_file_stream, DraftRecord, DraftSummary, ExternalChangeState,
-    FileIdentity, FsError, LargeFileChunk, LargeFileInspection, LargeFileMatch, LoadedDocument,
+    check_external_change, create_exclusive_auto_named, create_exclusive_explicit,
+    inspect_file_size, read_file_document, read_large_file_chunk, save_document_bytes,
+    save_to_explicit_target, search_large_file_stream, ConflictMigrationAction, DraftRecord,
+    DraftSummary, ExplicitConflictResolution, ExternalChangeState, FileIdentity, FsError,
+    LargeFileChunk, LargeFileInspection, LargeFileMatch, LoadedDocument, MigrationReport,
     SaveOutcome, SessionSnapshot,
 };
 use frostnote_workspace::{
@@ -31,19 +33,29 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::platform::{
-    current_platform, file_manager_label, resolve_documents_dir, resolve_home_dir,
-    reveal_path_in_os_file_manager, AppEnvironmentInfo,
+    current_platform, file_manager_label, open_path_in_system_app, resolve_documents_dir,
+    resolve_home_dir, reveal_path_in_os_file_manager, AppEnvironmentInfo,
 };
 use crate::state::AppState;
 use crate::window::{open_new_editor_window, open_or_focus_settings_window};
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct IpcErrorDetails {
+    pub conflict_disk_text: Option<String>,
+    pub conflict_disk_hash: Option<String>,
+    pub existing_identity: Option<FileIdentity>,
+    pub suggested_copy_name: Option<String>,
+    pub target_path: Option<String>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IpcError {
     pub code: String,
     pub message: String,
-    pub conflict_disk_text: Option<String>,
-    pub conflict_disk_hash: Option<String>,
+    #[serde(flatten)]
+    pub details: Option<Box<IpcErrorDetails>>,
 }
 
 impl From<FsError> for IpcError {
@@ -60,14 +72,43 @@ impl From<FsError> for IpcError {
             } => Self {
                 code,
                 message: format!("磁盘文件已被其他程序修改：{path}"),
-                conflict_disk_text: Some(disk_text),
-                conflict_disk_hash: Some(disk_hash),
+                details: Some(Box::new(IpcErrorDetails {
+                    conflict_disk_text: Some(disk_text),
+                    conflict_disk_hash: Some(disk_hash),
+                    target_path: Some(path),
+                    ..Default::default()
+                })),
+            },
+            FsError::AlreadyExistsWithIdentity {
+                path,
+                existing_identity,
+                suggested_copy_name,
+            } => Self {
+                code,
+                message: format!("目标位置已存在同名文件：{path}"),
+                details: Some(Box::new(IpcErrorDetails {
+                    existing_identity: existing_identity.map(|b| *b),
+                    suggested_copy_name: Some(suggested_copy_name),
+                    target_path: Some(path),
+                    ..Default::default()
+                })),
+            },
+            FsError::TargetChangedDuringConfirmation {
+                path,
+                current_identity,
+            } => Self {
+                code,
+                message: format!("等待确认期间目标文件已被修改或移除，请重新核对：{path}"),
+                details: Some(Box::new(IpcErrorDetails {
+                    existing_identity: current_identity.map(|b| *b),
+                    target_path: Some(path),
+                    ..Default::default()
+                })),
             },
             other => Self {
                 code,
                 message: other.to_string(),
-                conflict_disk_text: None,
-                conflict_disk_hash: None,
+                details: None,
             },
         }
     }
@@ -78,8 +119,7 @@ impl IpcError {
         Self {
             code: code.to_string(),
             message: message.into(),
-            conflict_disk_text: None,
-            conflict_disk_hash: None,
+            details: None,
         }
     }
 }
@@ -115,6 +155,55 @@ pub struct SaveDocumentAsRequest {
     pub encoding: EncodingSpec,
     pub line_ending: LineEnding,
     pub revision: u64,
+    #[serde(default)]
+    pub conflict_resolution: Option<ExplicitConflictResolution>,
+    #[serde(default)]
+    pub bound_path: Option<String>,
+    #[serde(default)]
+    pub expected_bound_identity: Option<FileIdentity>,
+    #[serde(default)]
+    pub force_overwrite: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveToTargetRequest {
+    pub doc_id: String,
+    pub target_dir: String,
+    pub filename: String,
+    /// 是否使用的是系统默认目录（仅当与真实系统默认目录一致时才允许首次按需创建）
+    #[serde(default)]
+    pub use_system_default_dir: bool,
+    pub text: String,
+    pub encoding: EncodingSpec,
+    pub line_ending: LineEnding,
+    pub revision: u64,
+    pub conflict_resolution: ExplicitConflictResolution,
+    /// 若当前文档已绑定路径且本次保存目标恰好为同一路径，改走原位外部冲突检查
+    #[serde(default)]
+    pub current_bound_path: Option<String>,
+    #[serde(default)]
+    pub expected_bound_identity: Option<FileIdentity>,
+    #[serde(default)]
+    pub force_overwrite_bound: bool,
+    /// 是否消耗顺序编号计数器（仅在首次按顺序规则实际落盘成功后递增）
+    #[serde(default)]
+    pub consume_sequence_counter: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationStatusResponse {
+    pub report: MigrationReport,
+    pub settings_load_warning: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveCandidateSuggestion {
+    pub stem: String,
+    pub default_dir: String,
+    pub is_system_default_dir: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -156,6 +245,30 @@ pub fn get_app_info(state: State<'_, AppState>) -> AppEnvironmentInfo {
 }
 
 #[tauri::command]
+pub fn get_migration_status(state: State<'_, AppState>) -> MigrationStatusResponse {
+    MigrationStatusResponse {
+        report: state.current_migration_report(),
+        settings_load_warning: state.current_settings_load_warning(),
+    }
+}
+
+#[tauri::command]
+pub fn resolve_legacy_migration(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    action: ConflictMigrationAction,
+) -> Result<MigrationStatusResponse, IpcError> {
+    let (report, settings) = state
+        .resolve_legacy_conflict(action)
+        .map_err(|msg| IpcError::simple("migration_error", msg))?;
+    let _ = app.emit("frostnote:settings-changed", &settings);
+    Ok(MigrationStatusResponse {
+        report,
+        settings_load_warning: state.current_settings_load_warning(),
+    })
+}
+
+#[tauri::command]
 pub fn load_settings(state: State<'_, AppState>) -> AppSettings {
     state.current_settings()
 }
@@ -177,6 +290,30 @@ pub fn save_settings(
 pub fn preview_next_path(settings: AppSettings) -> String {
     let docs = resolve_documents_dir();
     preview_next_save_path(&settings, &docs, Local::now())
+}
+
+#[tauri::command]
+pub fn suggest_save_candidate(
+    state: State<'_, AppState>,
+    content: String,
+) -> SaveCandidateSuggestion {
+    let settings = state.current_settings();
+    let docs = resolve_documents_dir();
+    // 仅窥视当前序号，不递增；重复打开面板、切换格式、取消均不消耗序号
+    let seq = state.peek_sequence_number();
+    let stem = generate_candidate_stem(&content, &settings, Local::now(), seq);
+    let default_dir = settings.effective_default_save_dir(&docs);
+    SaveCandidateSuggestion {
+        stem,
+        default_dir: default_dir.to_string_lossy().into_owned(),
+        is_system_default_dir: settings.is_using_system_default_dir(),
+    }
+}
+
+#[tauri::command]
+pub fn open_with_system_app(path: String) -> Result<(), IpcError> {
+    open_path_in_system_app(Path::new(&path))
+        .map_err(|msg| IpcError::simple("open_external_failed", msg))
 }
 
 #[tauri::command]
@@ -283,6 +420,85 @@ pub fn save_document(
     })
 }
 
+fn same_path_target(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+#[tauri::command]
+pub fn save_to_target(
+    state: State<'_, AppState>,
+    req: SaveToTargetRequest,
+) -> Result<SaveDocumentResponse, IpcError> {
+    let doc_lock = state.write_queue.lock_for(&req.doc_id);
+    let _guard = doc_lock.lock().unwrap_or_else(|e| e.into_inner());
+
+    let settings = state.current_settings();
+    let docs_dir = resolve_documents_dir();
+    let sys_default_dir = AppSettings::default().effective_default_save_dir(&docs_dir);
+
+    let target_dir = PathBuf::from(req.target_dir.trim());
+    if req.target_dir.trim().is_empty() {
+        return Err(IpcError::simple(
+            "directory_unavailable",
+            "保存目录不能为空",
+        ));
+    }
+
+    // 仅当目标确实为系统默认目录（<Documents>/随手笔记）且来源声明为系统默认时，才允许首次按需创建
+    let allow_create_dir_lazily = req.use_system_default_dir
+        && settings.is_using_system_default_dir()
+        && target_dir == sys_default_dir;
+
+    let candidate_path = target_dir.join(req.filename.trim());
+
+    // 若目标路径恰好是当前文档已绑定的原路径，走原地外部冲突检查，不静默无条件覆盖
+    let is_same_as_bound = req
+        .current_bound_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|bound| same_path_target(Path::new(bound), &candidate_path))
+        .unwrap_or(false);
+
+    let outcome = if is_same_as_bound {
+        save_document_bytes(
+            &req.text,
+            req.encoding,
+            req.line_ending,
+            &candidate_path,
+            req.expected_bound_identity.as_ref(),
+            req.force_overwrite_bound,
+        )?
+    } else {
+        let bytes =
+            encode_text_strict(&req.text, req.encoding, req.line_ending).map_err(FsError::from)?;
+        save_to_explicit_target(
+            &target_dir,
+            allow_create_dir_lazily,
+            &req.filename,
+            &bytes,
+            req.encoding,
+            req.line_ending,
+            req.conflict_resolution,
+        )?
+    };
+
+    if req.consume_sequence_counter && settings.naming_rule == NamingRule::Sequential {
+        let _ = state.next_sequence_number();
+    }
+
+    Ok(SaveDocumentResponse {
+        outcome,
+        saved_revision: req.revision,
+    })
+}
+
 #[tauri::command]
 pub fn save_document_as(
     state: State<'_, AppState>,
@@ -291,16 +507,49 @@ pub fn save_document_as(
     let doc_lock = state.write_queue.lock_for(&req.doc_id);
     let _guard = doc_lock.lock().unwrap_or_else(|e| e.into_inner());
 
-    let bytes =
-        encode_text_strict(&req.text, req.encoding, req.line_ending).map_err(FsError::from)?;
-    let outcome = atomic_replace_existing(
-        Path::new(&req.target_path),
-        &bytes,
-        req.encoding,
-        req.line_ending,
-        None,
-        true,
-    )?;
+    let target = PathBuf::from(&req.target_path);
+    let parent_dir = target
+        .parent()
+        .ok_or_else(|| IpcError::simple("directory_unavailable", "目标路径缺少父目录"))?;
+    let filename = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| IpcError::simple("invalid_path", "目标文件名无效"))?;
+
+    let is_same_as_bound = req
+        .bound_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|bound| same_path_target(Path::new(bound), &target))
+        .unwrap_or(false);
+
+    let outcome = if is_same_as_bound {
+        save_document_bytes(
+            &req.text,
+            req.encoding,
+            req.line_ending,
+            &target,
+            req.expected_bound_identity.as_ref(),
+            req.force_overwrite,
+        )?
+    } else {
+        let bytes =
+            encode_text_strict(&req.text, req.encoding, req.line_ending).map_err(FsError::from)?;
+        // 默认先排他创建，不再无条件静默覆盖已有目标
+        let resolution = req
+            .conflict_resolution
+            .unwrap_or(ExplicitConflictResolution::FailIfExists);
+        save_to_explicit_target(
+            parent_dir,
+            false,
+            filename,
+            &bytes,
+            req.encoding,
+            req.line_ending,
+            resolution,
+        )?
+    };
 
     Ok(SaveDocumentResponse {
         outcome,

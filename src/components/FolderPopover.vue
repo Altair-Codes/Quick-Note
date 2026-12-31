@@ -63,7 +63,13 @@ async function revealCurrent(): Promise<void> {
 async function triggerSaveAs(): Promise<void> {
   uiStore.folderPopoverOpen = false
   if (!doc.value) return
-  await docsStore.saveDocumentAs(doc.value.docId)
+  await docsStore.requestManualSave(doc.value.docId, 'save_as')
+}
+
+async function triggerSaveCopy(): Promise<void> {
+  uiStore.folderPopoverOpen = false
+  if (!doc.value) return
+  await docsStore.requestManualSave(doc.value.docId, 'save_copy')
 }
 
 async function copyBoundPath(): Promise<void> {
@@ -154,7 +160,11 @@ async function copyBoundPath(): Promise<void> {
       </button>
       <button class="popover-row subtle" @click="triggerSaveAs">
         <Icon name="folder-plus" :size="15" class="mono-glyph" />
-        <span class="row-label">另存为…</span>
+        <span class="row-label">另存为其他格式 / 位置…</span>
+      </button>
+      <button class="popover-row subtle" @click="triggerSaveCopy">
+        <Icon name="file" :size="15" class="mono-glyph" />
+        <span class="row-label">保存副本…</span>
       </button>
       <button class="popover-row subtle" @click="copyBoundPath">
         <Icon name="file" :size="15" class="mono-glyph" />

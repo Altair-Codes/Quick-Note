@@ -110,3 +110,43 @@ pub fn reveal_path_in_os_file_manager(target: &Path) -> Result<(), String> {
             .map(|_| ())
     }
 }
+
+pub fn open_path_in_system_app(target: &Path) -> Result<(), String> {
+    let target_str = target.to_string_lossy().into_owned();
+    if !target.exists() {
+        return Err(format!("文件不存在：{target_str}"));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(target)
+            .status()
+            .map_err(|e| format!("无法通过系统应用打开：{e}"))
+            .and_then(|s| {
+                if s.success() {
+                    Ok(())
+                } else {
+                    Err("系统默认应用打开失败".into())
+                }
+            })
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &target_str])
+            .status()
+            .map_err(|e| format!("无法通过系统应用打开：{e}"))
+            .map(|_| ())
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(target)
+            .status()
+            .map_err(|e| format!("无法通过系统应用打开：{e}"))
+            .map(|_| ())
+    }
+}

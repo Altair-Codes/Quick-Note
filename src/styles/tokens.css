@@ -8,20 +8,20 @@
   --font-mono: var(--font-mono-mac);
 
   --accent: #007AFF;
-  --accent-hover: #0068DB;
-  --accent-soft: rgba(0, 122, 255, 0.14);
+  --accent-hover: #0066D6;
+  --accent-soft: rgba(0, 122, 255, 0.13);
   --danger: #D93025;
-  --danger-soft: rgba(217, 48, 37, 0.12);
-  --warning: #B76E00;
-  --warning-soft: rgba(183, 110, 0, 0.12);
+  --danger-soft: rgba(217, 48, 37, 0.11);
+  --warning: #B26B00;
+  --warning-soft: rgba(178, 107, 0, 0.11);
 
   --titlebar-height: 46px;
-  --statusbar-height: 30px;
-  --sidebar-width: 236px;
+  --statusbar-height: 26px;
+  --sidebar-width: 224px;
 
   --radius-sm: 6px;
   --radius-md: 10px;
-  --radius-lg: 14px;
+  --radius-lg: 13px;
 }
 
 :root[data-platform="windows"] {
@@ -29,35 +29,38 @@
   --font-mono: var(--font-mono-win);
 }
 
+/* 浅色中性纸感层级：正文纯白，侧栏/顶栏/底栏采用低对比中性灰，系统蓝仅用于焦点/选中/主操作 */
 :root,
 :root[data-theme="light"] {
   --bg-canvas: #FFFFFF;
-  --bg-titlebar: #EDF3FA;
-  --bg-statusbar: #F4F7FB;
-  --bg-sidebar: #F1F5FA;
-  --bg-settings-sidebar: #EEF3F9;
-  --bg-settings-pane: #F6F7F9;
+  --bg-titlebar: #F7F7F8;
+  --bg-statusbar: #FAFAFB;
+  --bg-sidebar: #F5F5F7;
+  --bg-settings-sidebar: #F3F3F5;
+  --bg-settings-pane: #F8F8FA;
   --bg-card: #FFFFFF;
-  --bg-popover: rgba(249, 251, 255, 0.96);
+  --bg-popover: rgba(252, 252, 253, 0.97);
   --bg-hover: rgba(15, 23, 42, 0.055);
-  --bg-active-tab: rgba(255, 255, 255, 0.88);
+  --bg-selected-neutral: rgba(15, 23, 42, 0.085);
+  --bg-active-tab: #FFFFFF;
   --bg-control: #FFFFFF;
-  --bg-badge: rgba(15, 23, 42, 0.07);
-  --bg-tree-selected: rgba(0, 122, 255, 0.15);
+  --bg-badge: rgba(15, 23, 42, 0.065);
+  --bg-tree-selected: rgba(0, 122, 255, 0.12);
 
   --text-primary: #1D1D1F;
-  --text-secondary: #5F6875;
-  --text-muted: #86909C;
+  --text-secondary: #5C636E;
+  --text-muted: #868D98;
   --text-on-accent: #FFFFFF;
 
-  --border-hairline: rgba(15, 23, 42, 0.085);
+  --border-hairline: rgba(15, 23, 42, 0.07);
   --border-control: rgba(15, 23, 42, 0.14);
   --border-popover: rgba(15, 23, 42, 0.1);
 
-  --shadow-popover: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
-  --shadow-dialog: 0 20px 54px rgba(15, 23, 42, 0.22), 0 4px 14px rgba(15, 23, 42, 0.08);
+  --shadow-popover: 0 10px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05);
+  --shadow-dialog: 0 18px 48px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.07);
 }
 
+/* 深色中性炭灰层级：正文近黑不透明，侧栏低对比深灰 */
 :root[data-theme="dark"] {
   --accent: #3B95FF;
   --accent-hover: #53A2FF;
@@ -68,28 +71,29 @@
   --warning-soft: rgba(255, 179, 64, 0.16);
 
   --bg-canvas: #1C1D20;
-  --bg-titlebar: #252A34;
-  --bg-statusbar: #222630;
-  --bg-sidebar: #222732;
-  --bg-settings-sidebar: #21252E;
-  --bg-settings-pane: #1B1D21;
-  --bg-card: #242831;
-  --bg-popover: rgba(36, 40, 49, 0.96);
-  --bg-hover: rgba(255, 255, 255, 0.07);
-  --bg-active-tab: rgba(255, 255, 255, 0.12);
-  --bg-control: #2D323D;
-  --bg-badge: rgba(255, 255, 255, 0.11);
-  --bg-tree-selected: rgba(74, 130, 210, 0.42);
+  --bg-titlebar: #222326;
+  --bg-statusbar: #1F2023;
+  --bg-sidebar: #202124;
+  --bg-settings-sidebar: #1F2024;
+  --bg-settings-pane: #1A1B1E;
+  --bg-card: #25262A;
+  --bg-popover: rgba(37, 38, 42, 0.97);
+  --bg-hover: rgba(255, 255, 255, 0.065);
+  --bg-selected-neutral: rgba(255, 255, 255, 0.1);
+  --bg-active-tab: rgba(255, 255, 255, 0.11);
+  --bg-control: #2B2D32;
+  --bg-badge: rgba(255, 255, 255, 0.1);
+  --bg-tree-selected: rgba(59, 149, 255, 0.24);
 
   --text-primary: #E7EAF0;
-  --text-secondary: #A4ACB9;
-  --text-muted: #767E8D;
+  --text-secondary: #A2A8B4;
+  --text-muted: #767D8B;
   --text-on-accent: #FFFFFF;
 
-  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-hairline: rgba(255, 255, 255, 0.07);
   --border-control: rgba(255, 255, 255, 0.15);
   --border-popover: rgba(255, 255, 255, 0.12);
 
-  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.28);
-  --shadow-dialog: 0 24px 60px rgba(0, 0, 0, 0.6), 0 4px 16px rgba(0, 0, 0, 0.35);
+  --shadow-popover: 0 14px 34px rgba(0, 0, 0, 0.46), 0 2px 8px rgba(0, 0, 0, 0.26);
+  --shadow-dialog: 0 22px 56px rgba(0, 0, 0, 0.56), 0 4px 14px rgba(0, 0, 0, 0.32);
 }

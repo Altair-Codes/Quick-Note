@@ -9,6 +9,7 @@ import EditorPane from './components/EditorPane.vue'
 import LargeFileViewer from './components/LargeFileViewer.vue'
 import StatusBar from './components/StatusBar.vue'
 import CommandPalette from './components/CommandPalette.vue'
+import SaveSheet from './components/SaveSheet.vue'
 import DialogsOverlay from './components/DialogsOverlay.vue'
 import PeekAndIncrementalOverlay from './components/PeekAndIncrementalOverlay.vue'
 import { useSettingsStore } from './stores/settings'
@@ -117,41 +118,9 @@ watch(
 async function handleSaveCommand(docId?: string): Promise<void> {
   const id = docId ?? docsStore.activeDoc?.docId
   if (!id) return
-  const doc = docsStore.docs.find((d) => d.docId === id)
-  if (!doc) return
-
-  const res = await docsStore.saveDocumentById(id)
-  if (res.ok) {
-    if (workspaceStore.roots.length > 0) {
-      void workspaceStore.refreshGitInfo()
-    }
-    return
-  }
-
-  if (res.needsSystemDialog) {
-    await docsStore.saveDocumentAs(id)
-    return
-  }
-
-  if (res.needsPromptFilename) {
-    const targetDir =
-      doc.overrideSaveDir ?? doc.treeTargetDir ?? settingsStore.effectiveDefaultSaveDir
-    uiStore.filenamePrompt = {
-      docId: id,
-      targetDir,
-      initialName: doc.title,
-      conflictMessage: null,
-      allowOverwritePrompt: false,
-    }
-    return
-  }
-
-  if (res.errorCode && res.errorCode !== 'external_conflict' && res.errorMessage) {
-    uiStore.saveErrorPrompt = {
-      docId: id,
-      code: res.errorCode,
-      message: res.errorMessage,
-    }
+  const result = await docsStore.requestManualSave(id, 'save')
+  if (result === 'saved' && workspaceStore.roots.length > 0) {
+    void workspaceStore.refreshGitInfo()
   }
 }
 
@@ -194,6 +163,19 @@ async function handleExternalPaths(paths: string[]): Promise<void> {
 }
 
 async function handleGracefulExit(): Promise<void> {
+  const dirtyDocs = docsStore.docs.filter(
+    (d) => !d.isLargeFilePreview && (docsStore.isDirty(d) || (!d.boundPath && d.content.length > 0)),
+  )
+
+  // 关闭草稿保留后，退出时若有未保存修改仍须显式提供保存 / 放弃 / 取消，绝不静默丢稿
+  if (!settingsStore.settings.keepDrafts && dirtyDocs.length > 0) {
+    uiStore.exitUnsavedPrompt = {
+      unsavedCount: dirtyDocs.length,
+      keepDraftsDisabled: true,
+    }
+    return
+  }
+
   const flushOk = await docsStore.flushAllDirtyDrafts()
   if (!isSecondaryWindow) {
     const snap = docsStore.buildSessionSnapshot(uiStore.sidebarOpen, workspaceStore.roots)
@@ -426,10 +408,22 @@ function setupCommandRegistry(): void {
       titleZh: '另存为',
       titleEn: 'Save As',
       category: '文件',
-      keywords: ['save as', 'lcw'],
+      keywords: ['save as', 'lcw', 'format', '格式'],
       run: async () => {
         if (docsStore.activeDoc) {
-          await docsStore.saveDocumentAs(docsStore.activeDoc.docId)
+          await docsStore.requestManualSave(docsStore.activeDoc.docId, 'save_as')
+        }
+      },
+    },
+    {
+      id: 'file.saveCopy',
+      titleZh: '保存副本',
+      titleEn: 'Save a Copy',
+      category: '文件',
+      keywords: ['save copy', 'copy', 'fb'],
+      run: async () => {
+        if (docsStore.activeDoc) {
+          await docsStore.requestManualSave(docsStore.activeDoc.docId, 'save_copy')
         }
       },
     },
@@ -1168,6 +1162,15 @@ function setupCommandRegistry(): void {
       keywords: ['sidebar', 'cl'],
       run: async () => {
         uiStore.toggleSidebar()
+        // 无项目文件夹且有保留草稿时，打开侧栏智能落到「草稿」栏，避免看到空白项目区
+        if (
+          uiStore.sidebarOpen &&
+          workspaceStore.roots.length === 0 &&
+          uiStore.sidebarTab === 'files' &&
+          docsStore.savedDraftSummaries.length > 0
+        ) {
+          uiStore.sidebarTab = 'drafts'
+        }
         await settingsStore.updateSettings((d) => {
           d.sidebarUserPreference = uiStore.sidebarOpen
         })
@@ -1368,10 +1371,13 @@ function onGlobalKeydown(ev: KeyboardEvent): void {
   }
 
   if (
+    uiStore.saveSheet ||
     uiStore.closePrompt ||
-    uiStore.filenamePrompt ||
     uiStore.saveErrorPrompt ||
-    uiStore.exitFlushFailedPrompt
+    uiStore.unsupportedFilePrompt ||
+    uiStore.exitUnsavedPrompt ||
+    uiStore.exitFlushFailedPrompt ||
+    uiStore.migrationConflict
   ) {
     return
   }
@@ -1406,8 +1412,14 @@ function onWindowFocus(): void {
 function onWindowBlur(): void {
   if (settingsStore.settings.autoSaveBoundFiles.mode === 'on_window_blur') {
     for (const d of docsStore.docs) {
-      if (d.boundPath && docsStore.isDirty(d) && !d.externalConflict && !d.isLargeFilePreview) {
-        void docsStore.saveDocumentById(d.docId)
+      if (
+        d.boundPath &&
+        docsStore.isDirty(d) &&
+        !d.externalConflict &&
+        !d.isLargeFilePreview &&
+        !docsStore.isSaveSheetOpenFor(d.docId)
+      ) {
+        void docsStore.saveBoundDocumentInPlace(d.docId)
       }
     }
   }
@@ -1416,6 +1428,17 @@ function onWindowBlur(): void {
 onMounted(async () => {
   await settingsStore.init()
   setupCommandRegistry()
+
+  if (!isSecondaryWindow) {
+    const mig = await ipc.getMigrationStatus().catch(() => null)
+    if (mig?.report.status === 'conflict_pending') {
+      uiStore.migrationConflict = mig.report
+    } else if (mig?.report.status === 'failed_retryable' && mig.report.message) {
+      docsStore.showToast(mig.report.message, true)
+    } else if (mig?.settingsLoadWarning) {
+      docsStore.showToast(mig.settingsLoadWarning, true)
+    }
+  }
 
   const restored = await docsStore.restoreSessionOrBlank(isSecondaryWindow)
   if (restored.workspaceRoots.length > 0) {
@@ -1439,6 +1462,23 @@ onMounted(async () => {
       void handleExternalPaths(ev.payload)
     }),
     await curWin.listen<{ commandId: string }>('frostnote:command', (ev) => {
+      // 中文输入法组词期间禁止触发原生菜单全局命令
+      if (imeComposing) return
+      const modalBlocking = Boolean(
+        uiStore.saveSheet ||
+          uiStore.closePrompt ||
+          uiStore.saveErrorPrompt ||
+          uiStore.unsupportedFilePrompt ||
+          uiStore.exitUnsavedPrompt ||
+          uiStore.exitFlushFailedPrompt ||
+          uiStore.migrationConflict,
+      )
+      if (modalBlocking) {
+        if (uiStore.saveSheet && ev.payload.commandId === 'file.save') {
+          uiStore.focusOpenSaveSheet()
+        }
+        return
+      }
       void executeCommand(ev.payload.commandId)
     }),
   )
@@ -1560,6 +1600,7 @@ onBeforeUnmount(() => {
 
     <PeekAndIncrementalOverlay />
     <CommandPalette />
+    <SaveSheet />
     <DialogsOverlay />
   </div>
 </template>

@@ -66,11 +66,11 @@ pub fn run() {
             }
         }))
         .setup(|app| {
-            let app_data_dir = app
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("frostnote"));
-            let state = AppState::initialize(app_data_dir);
+            let (app_data_dir, is_temp_fallback) = match app.path().app_data_dir() {
+                Ok(dir) => (dir, false),
+                Err(_) => (std::env::temp_dir().join("frostnote"), true),
+            };
+            let state = AppState::initialize(app_data_dir, is_temp_fallback);
 
             let cli_paths = collect_cli_open_paths(std::env::args());
             if !cli_paths.is_empty() {
@@ -109,16 +109,21 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_info,
+            commands::get_migration_status,
+            commands::resolve_legacy_migration,
             commands::load_settings,
             commands::save_settings,
             commands::preview_next_path,
+            commands::suggest_save_candidate,
             commands::open_settings_window,
             commands::inspect_file,
             commands::open_file,
+            commands::open_with_system_app,
             commands::read_large_file_chunk_cmd,
             commands::search_large_file_cmd,
             commands::save_document,
             commands::save_document_as,
+            commands::save_to_target,
             commands::check_document_external_change,
             commands::save_draft,
             commands::load_draft,

@@ -6,6 +6,9 @@ use frostnote_core::{decode_bytes, EncodingSpec, LineEnding};
 use serde::{Deserialize, Serialize};
 
 use crate::error::FsError;
+use crate::format_guard::{
+    detect_unsupported_file, extract_xml_declared_encoding, is_rtf_document,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +29,9 @@ pub struct LoadedDocument {
     pub encoding: EncodingSpec,
     pub line_ending: LineEnding,
     pub had_replacement: bool,
+    pub has_mixed_line_endings: bool,
+    pub xml_declared_encoding: Option<String>,
+    pub is_rtf_source: bool,
     pub identity: FileIdentity,
 }
 
@@ -70,6 +76,13 @@ pub fn compute_identity_from_bytes(path: &Path, meta: &fs::Metadata, bytes: &[u8
     }
 }
 
+pub fn read_file_identity(path: &Path) -> Result<FileIdentity, FsError> {
+    let path_str = path.to_string_lossy().into_owned();
+    let meta = fs::metadata(path).map_err(|e| FsError::from_io(&path_str, e))?;
+    let bytes = fs::read(path).map_err(|e| FsError::from_io(&path_str, e))?;
+    Ok(compute_identity_from_bytes(path, &meta, &bytes))
+}
+
 pub fn read_file_document(
     path: &Path,
     forced_encoding: Option<EncodingSpec>,
@@ -77,8 +90,19 @@ pub fn read_file_document(
     let path_str = path.to_string_lossy().into_owned();
     let meta = fs::metadata(path).map_err(|e| FsError::from_io(&path_str, e))?;
     let bytes = fs::read(path).map_err(|e| FsError::from_io(&path_str, e))?;
+
+    if let Some(unsupported) = detect_unsupported_file(path, &bytes[..bytes.len().min(8192)]) {
+        return Err(FsError::UnsupportedFileFormat {
+            path: path_str,
+            kind: unsupported.kind,
+            reason: unsupported.reason,
+        });
+    }
+
     let identity = compute_identity_from_bytes(path, &meta, &bytes);
     let decoded = decode_bytes(&bytes, forced_encoding);
+    let xml_declared_encoding = extract_xml_declared_encoding(&decoded.text);
+    let is_rtf_source = is_rtf_document(path, &decoded.text);
 
     Ok(LoadedDocument {
         path: path_str,
@@ -86,6 +110,9 @@ pub fn read_file_document(
         encoding: decoded.encoding,
         line_ending: decoded.line_ending,
         had_replacement: decoded.had_replacement,
+        has_mixed_line_endings: decoded.has_mixed_line_endings,
+        xml_declared_encoding,
+        is_rtf_source,
         identity,
     })
 }

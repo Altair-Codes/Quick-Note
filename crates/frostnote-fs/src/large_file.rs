@@ -5,6 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::error::FsError;
+use crate::format_guard::detect_unsupported_file;
 
 pub const LARGE_FILE_BYTES_THRESHOLD: u64 = 15 * 1024 * 1024;
 pub const LONG_LINE_BYTES_THRESHOLD: usize = 200 * 1024;
@@ -18,6 +19,8 @@ pub struct LargeFileInspection {
     pub max_sampled_line_bytes: usize,
     pub recommend_chunked_preview: bool,
     pub reason: Option<String>,
+    pub unsupported_kind: Option<String>,
+    pub unsupported_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,6 +55,8 @@ pub fn inspect_file_size(path: &Path) -> Result<LargeFileInspection, FsError> {
         .map_err(|e| FsError::from_io(&path_str, e))?;
     sample.truncate(n);
 
+    let unsupported = detect_unsupported_file(path, &sample[..sample.len().min(8192)]);
+
     let mut max_line = 0usize;
     let mut current_line = 0usize;
     for &b in &sample {
@@ -68,7 +73,9 @@ pub fn inspect_file_size(path: &Path) -> Result<LargeFileInspection, FsError> {
         max_line = current_line;
     }
 
-    let (recommend, reason) = if total_bytes >= LARGE_FILE_BYTES_THRESHOLD {
+    let (recommend, reason) = if unsupported.is_some() {
+        (false, None)
+    } else if total_bytes >= LARGE_FILE_BYTES_THRESHOLD {
         let mb = total_bytes as f64 / (1024.0 * 1024.0);
         (
             true,
@@ -94,6 +101,8 @@ pub fn inspect_file_size(path: &Path) -> Result<LargeFileInspection, FsError> {
         max_sampled_line_bytes: max_line,
         recommend_chunked_preview: recommend,
         reason,
+        unsupported_kind: unsupported.as_ref().map(|u| u.kind.clone()),
+        unsupported_reason: unsupported.map(|u| u.reason),
     })
 }
 

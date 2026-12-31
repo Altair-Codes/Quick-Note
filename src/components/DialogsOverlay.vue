@@ -1,27 +1,13 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
 import { useUiStore } from '../stores/ui'
 import { useDocumentsStore } from '../stores/documents'
-import { ipc } from '../ipc/bridge'
+import { useSettingsStore } from '../stores/settings'
+import { ipc, parseIpcError } from '../ipc/bridge'
+import type { ConflictMigrationAction } from '../types/models'
 
 const uiStore = useUiStore()
 const docsStore = useDocumentsStore()
-
-const filenameInput = ref('')
-const filenameInputRef = ref<HTMLInputElement | null>(null)
-
-watch(
-  () => uiStore.filenamePrompt,
-  (prompt) => {
-    if (prompt) {
-      filenameInput.value = prompt.initialName
-      void nextTick(() => {
-        filenameInputRef.value?.focus()
-        filenameInputRef.value?.select()
-      })
-    }
-  },
-)
+const settingsStore = useSettingsStore()
 
 // 1. 主动关标签四选一：保存 / 保留草稿 / 放弃 / 取消
 async function handleCloseChoice(action: 'save' | 'keep_draft' | 'discard' | 'cancel'): Promise<void> {
@@ -39,56 +25,39 @@ async function handleCloseChoice(action: 'save' | 'keep_draft' | 'discard' | 'ca
     return
   }
 
-  const res = await docsStore.saveDocumentById(prompt.docId)
-  if (res.ok) {
+  // 走统一人工保存面板流程；仅当保存成功且保存期间没有新改动时关闭标签
+  const docBefore = docsStore.docs.find((d) => d.docId === prompt.docId)
+  if (!docBefore) return
+  const result = await docsStore.requestManualSave(prompt.docId, 'save')
+  if (result !== 'saved') {
+    return
+  }
+  const docAfter = docsStore.docs.find((d) => d.docId === prompt.docId)
+  if (docAfter && !docsStore.isDirty(docAfter)) {
     await docsStore.finalizeCloseTab(prompt.docId, 'clean')
-  } else if (res.needsSystemDialog) {
-    const saved = await docsStore.saveDocumentAs(prompt.docId)
-    if (saved) await docsStore.finalizeCloseTab(prompt.docId, 'clean')
-  } else if (res.errorMessage) {
-    uiStore.saveErrorPrompt = {
-      docId: prompt.docId,
-      code: res.errorCode ?? 'io_error',
-      message: res.errorMessage,
-    }
-  }
-}
-
-// 2. 首次保存输入文件名（含重名确认）
-async function submitExplicitFilename(overwrite: boolean): Promise<void> {
-  const prompt = uiStore.filenamePrompt
-  if (!prompt) return
-  const name = filenameInput.value.trim()
-  if (!name) return
-
-  const res = await docsStore.saveDocumentById(prompt.docId, {
-    explicitFilename: name,
-    overwriteExplicit: overwrite,
-  })
-  if (res.ok) {
-    uiStore.filenamePrompt = null
-  } else if (res.errorCode === 'already_exists') {
-    prompt.conflictMessage = `目录中已存在同名文件“${name}”，请选择替换或修改名称。`
-    prompt.allowOverwritePrompt = true
   } else {
-    prompt.conflictMessage = res.errorMessage ?? '保存失败'
-    prompt.allowOverwritePrompt = false
+    docsStore.showToast('保存期间文档又有新修改，已留在当前标签防止丢稿')
   }
 }
 
-// 3. 保存失败恢复弹窗（目录失效 / 权限拒绝 / 编码不可表示）
+// 2. 原地保存失败恢复对话框（目录失效 / 权限拒绝 / 编码不可表示）
 async function retrySave(): Promise<void> {
   const prompt = uiStore.saveErrorPrompt
   if (!prompt) return
   uiStore.saveErrorPrompt = null
-  const res = await docsStore.saveDocumentById(prompt.docId)
-  if (!res.ok && res.errorMessage) {
-    uiStore.saveErrorPrompt = {
-      docId: prompt.docId,
-      code: res.errorCode ?? 'io_error',
-      message: res.errorMessage,
+  const doc = docsStore.docs.find((d) => d.docId === prompt.docId)
+  if (doc?.boundPath) {
+    const res = await docsStore.saveBoundDocumentInPlace(prompt.docId)
+    if (!res.ok && res.errorCode !== 'external_conflict' && res.errorMessage) {
+      uiStore.saveErrorPrompt = {
+        docId: prompt.docId,
+        code: res.errorCode ?? 'io_error',
+        message: res.errorMessage,
+      }
     }
+    return
   }
+  await docsStore.requestManualSave(prompt.docId, 'save')
 }
 
 async function convertToUtf8AndSave(): Promise<void> {
@@ -96,27 +65,82 @@ async function convertToUtf8AndSave(): Promise<void> {
   if (!prompt) return
   uiStore.saveErrorPrompt = null
   await docsStore.convertEncodingOrLineEnding(prompt.docId, { encoding: 'utf8' })
-  await docsStore.saveDocumentById(prompt.docId)
+  const doc = docsStore.docs.find((d) => d.docId === prompt.docId)
+  if (doc?.boundPath) {
+    const res = await docsStore.saveBoundDocumentInPlace(prompt.docId)
+    if (!res.ok && res.errorCode !== 'external_conflict' && res.errorMessage) {
+      uiStore.saveErrorPrompt = {
+        docId: prompt.docId,
+        code: res.errorCode ?? 'io_error',
+        message: res.errorMessage,
+      }
+    }
+    return
+  }
+  await docsStore.requestManualSave(prompt.docId, 'save')
 }
 
 async function saveToOtherLocation(): Promise<void> {
   const prompt = uiStore.saveErrorPrompt
   if (!prompt) return
   uiStore.saveErrorPrompt = null
-  await docsStore.saveDocumentAs(prompt.docId)
+  await docsStore.requestManualSave(prompt.docId, 'save_as')
 }
 
-// 4. 退出前草稿刷新失败拦截
+// 3. 办公/二进制格式暂不支持直接编辑弹窗
+async function openUnsupportedWithSystem(): Promise<void> {
+  const prompt = uiStore.unsupportedFilePrompt
+  if (!prompt) return
+  uiStore.unsupportedFilePrompt = null
+  try {
+    await ipc.openWithSystemApp(prompt.path)
+  } catch (err) {
+    docsStore.showToast(parseIpcError(err).message, true)
+  }
+}
+
+// 4. 关闭草稿保留时的退出未保存拦截
+async function handleExitUnsavedChoice(action: 'save' | 'discard_exit' | 'cancel'): Promise<void> {
+  uiStore.exitUnsavedPrompt = null
+  if (action === 'cancel') return
+  if (action === 'discard_exit') {
+    await ipc.confirmAppExit()
+    return
+  }
+  const summary = await docsStore.saveAllDocuments()
+  if (summary.stoppedBy === 'completed') {
+    const stillDirty = docsStore.docs.some((d) => !d.isLargeFilePreview && docsStore.isDirty(d))
+    if (!stillDirty) {
+      await ipc.confirmAppExit()
+    }
+  }
+}
+
+// 5. 退出前草稿刷新失败拦截
 async function manualSaveOnExitFailure(): Promise<void> {
   uiStore.exitFlushFailedPrompt = false
   if (docsStore.activeDoc) {
-    await docsStore.saveDocumentAs(docsStore.activeDoc.docId)
+    await docsStore.requestManualSave(docsStore.activeDoc.docId, 'save_as')
   }
 }
 
 async function forceExitAnyway(): Promise<void> {
   uiStore.exitFlushFailedPrompt = false
   await ipc.confirmAppExit()
+}
+
+// 6. 新旧 Bundle ID 双目录并存数据迁移冲突决策
+async function resolveMigrationConflict(action: ConflictMigrationAction): Promise<void> {
+  try {
+    const res = await ipc.resolveLegacyMigration(action)
+    uiStore.migrationConflict = null
+    if (res.report.message) {
+      docsStore.showToast(res.report.message)
+    }
+    await docsStore.refreshDraftSummaries()
+  } catch (err) {
+    docsStore.showToast(`处理旧版数据失败：${parseIpcError(err).message}`, true)
+  }
 }
 </script>
 
@@ -126,45 +150,24 @@ async function forceExitAnyway(): Promise<void> {
     <div class="modal-card">
       <h3 class="modal-title">关闭“{{ uiStore.closePrompt.title }}”前如何处理改动？</h3>
       <p class="modal-desc">
-        选择“保留草稿”可在应用私有目录保留当前修改以便后续恢复；选择“放弃”将清除对应恢复记录。
+        {{
+          settingsStore.settings.keepDrafts
+            ? '选择“保留草稿”可在应用私有目录保留当前修改以便后续恢复；选择“放弃”将清除对应恢复记录。'
+            : '当前已关闭本地草稿保留，关闭前请选择正式保存或放弃本次修改。'
+        }}
       </p>
       <div class="modal-actions">
         <button class="btn-danger" @click="handleCloseChoice('discard')">放弃</button>
         <div class="spacer" />
         <button class="btn-quiet" @click="handleCloseChoice('cancel')">取消</button>
-        <button class="btn-quiet" @click="handleCloseChoice('keep_draft')">保留草稿</button>
-        <button class="btn-primary" @click="handleCloseChoice('save')">保存</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 首次保存输入文件名 -->
-  <div v-if="uiStore.filenamePrompt" class="modal-backdrop">
-    <div class="modal-card">
-      <h3 class="modal-title">输入保存文件名</h3>
-      <p class="modal-desc">目标目录：{{ uiStore.filenamePrompt.targetDir }}</p>
-      <input
-        ref="filenameInputRef"
-        v-model="filenameInput"
-        type="text"
-        class="modal-input"
-        placeholder="例如：周会纪要.txt 或 .env"
-        @keydown.enter.prevent="submitExplicitFilename(false)"
-        @keydown.escape.prevent="uiStore.filenamePrompt = null"
-      />
-      <p v-if="uiStore.filenamePrompt.conflictMessage" class="modal-error">
-        {{ uiStore.filenamePrompt.conflictMessage }}
-      </p>
-      <div class="modal-actions">
-        <button class="btn-quiet" @click="uiStore.filenamePrompt = null">取消</button>
         <button
-          v-if="uiStore.filenamePrompt.allowOverwritePrompt"
-          class="btn-danger"
-          @click="submitExplicitFilename(true)"
+          v-if="settingsStore.settings.keepDrafts"
+          class="btn-quiet"
+          @click="handleCloseChoice('keep_draft')"
         >
-          替换原文件
+          保留草稿
         </button>
-        <button class="btn-primary" @click="submitExplicitFilename(false)">保存</button>
+        <button class="btn-primary" @click="handleCloseChoice('save')">保存</button>
       </div>
     </div>
   </div>
@@ -173,9 +176,7 @@ async function forceExitAnyway(): Promise<void> {
   <div v-if="uiStore.saveErrorPrompt" class="modal-backdrop">
     <div class="modal-card">
       <h3 class="modal-title">保存未完成</h3>
-      <p class="modal-desc">
-        {{ uiStore.saveErrorPrompt.message }}
-      </p>
+      <p class="modal-desc">{{ uiStore.saveErrorPrompt.message }}</p>
       <p class="modal-note">原文件内容未被破坏，当前编辑内容已保留在编辑区与草稿中。</p>
       <div class="modal-actions">
         <button class="btn-quiet" @click="uiStore.saveErrorPrompt = null">取消</button>
@@ -188,6 +189,35 @@ async function forceExitAnyway(): Promise<void> {
         </button>
         <button v-else class="btn-quiet" @click="retrySave">重试</button>
         <button class="btn-primary" @click="saveToOtherLocation">另选位置…</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 办公文档 / 二进制 PLIST / 二进制文件拦截弹窗 -->
+  <div v-if="uiStore.unsupportedFilePrompt" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 class="modal-title">此格式暂不支持直接编辑</h3>
+      <p class="modal-desc">{{ uiStore.unsupportedFilePrompt.reason }}</p>
+      <p class="modal-note">目标文件：{{ uiStore.unsupportedFilePrompt.path }}</p>
+      <div class="modal-actions">
+        <button class="btn-quiet" @click="uiStore.unsupportedFilePrompt = null">取消</button>
+        <button class="btn-primary" @click="openUnsupportedWithSystem">使用系统应用打开</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 关闭草稿保留后的退出未保存拦截 -->
+  <div v-if="uiStore.exitUnsavedPrompt" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 class="modal-title">仍有 {{ uiStore.exitUnsavedPrompt.unsavedCount }} 篇未保存文档</h3>
+      <p class="modal-desc">
+        当前已关闭本地草稿自动保留，直接退出将丢失尚未保存的修改。是否先保存后再退出？
+      </p>
+      <div class="modal-actions">
+        <button class="btn-danger" @click="handleExitUnsavedChoice('discard_exit')">放弃并退出</button>
+        <div class="spacer" />
+        <button class="btn-quiet" @click="handleExitUnsavedChoice('cancel')">取消</button>
+        <button class="btn-primary" @click="handleExitUnsavedChoice('save')">逐篇保存…</button>
       </div>
     </div>
   </div>
@@ -207,6 +237,33 @@ async function forceExitAnyway(): Promise<void> {
       </div>
     </div>
   </div>
+
+  <!-- 新旧 Bundle ID 双目录并存时的受控数据导入提示 -->
+  <div v-if="uiStore.migrationConflict" class="modal-backdrop">
+    <div class="modal-card wide">
+      <h3 class="modal-title">检测到旧版本数据目录</h3>
+      <p class="modal-desc">
+        {{ uiStore.migrationConflict.message }}
+      </p>
+      <p v-if="uiStore.migrationConflict.conflictSource" class="modal-note">
+        来源：{{ uiStore.migrationConflict.conflictSource.bundleId }}（含
+        {{ uiStore.migrationConflict.conflictSource.draftCount }} 份草稿
+        {{ uiStore.migrationConflict.conflictSource.hasSettings ? '、旧设置' : '' }}
+        {{ uiStore.migrationConflict.conflictSource.hasSession ? '、会话记录' : '' }}）
+      </p>
+      <div class="modal-actions">
+        <button class="btn-quiet" @click="resolveMigrationConflict('keep_new')">
+          保留当前新数据
+        </button>
+        <button class="btn-quiet" @click="resolveMigrationConflict('import_drafts_only')">
+          仅补入缺失草稿
+        </button>
+        <button class="btn-primary" @click="resolveMigrationConflict('import_overwrite')">
+          备份并导入旧配置与草稿
+        </button>
+      </div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
@@ -217,16 +274,20 @@ async function forceExitAnyway(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 400;
+  z-index: 440;
 }
 
 .modal-card {
   width: min(440px, calc(100vw - 32px));
   padding: 18px 20px;
-  border-radius: 14px;
+  border-radius: 13px;
   background: var(--bg-card);
   border: 1px solid var(--border-popover);
   box-shadow: var(--shadow-dialog);
+}
+
+.modal-card.wide {
+  width: min(500px, calc(100vw - 32px));
 }
 
 .modal-title {
@@ -248,24 +309,14 @@ async function forceExitAnyway(): Promise<void> {
   margin: 0 0 14px;
   font-size: 11.5px;
   color: var(--text-muted);
-}
-
-.modal-input {
-  width: 100%;
-  height: 32px;
-  margin-bottom: 10px;
-}
-
-.modal-error {
-  margin: 0 0 10px;
-  font-size: 12px;
-  color: var(--danger);
+  word-break: break-all;
 }
 
 .modal-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 14px;
 }

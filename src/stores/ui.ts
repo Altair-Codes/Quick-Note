@@ -1,6 +1,12 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { DiffHunk } from '../types/models'
+import type {
+  DiffHunk,
+  EncodingSpec,
+  FileIdentity,
+  LineEnding,
+  MigrationReport,
+} from '../types/models'
 
 export type SidebarTab = 'files' | 'search' | 'recent' | 'drafts'
 export type PaletteMode =
@@ -13,24 +19,64 @@ export type PaletteMode =
   | 'paste_history'
   | null
 
+export type SaveSheetMode = 'first_save' | 'save_confirm' | 'save_as' | 'save_copy'
+
+export type SaveFlowResult = 'saved' | 'cancelled' | 'failed'
+
+export interface SaveSheetState {
+  docId: string
+  mode: SaveSheetMode
+  initialName: string
+  targetDir: string
+  useSystemDefaultDir: boolean
+  formatId: string
+  customExt: string
+  encoding: EncodingSpec
+  lineEnding: LineEnding
+  contentSuggestion: { formatId: string; reason: string } | null
+  usedSequenceSuggestion: boolean
+  resolve?: (result: SaveFlowResult) => void
+  /** 保存重试上下文，确保失败后保留用户全部参数 */
+  initialError?: {
+    field: 'name' | 'dir' | 'encoding' | 'general'
+    code: string
+    message: string
+    existingIdentity?: FileIdentity | null
+    suggestedCopyName?: string | null
+  } | null
+}
+
 export interface ClosePromptState {
   docId: string
   title: string
   hasBoundPath: boolean
 }
 
-export interface SaveFilenamePromptState {
-  docId: string
-  targetDir: string
-  initialName: string
-  conflictMessage: string | null
-  allowOverwritePrompt: boolean
-}
-
 export interface SaveErrorPromptState {
   docId: string
   code: string
   message: string
+  retryParams?: {
+    mode: SaveSheetMode
+    targetDir: string
+    useSystemDefaultDir: boolean
+    filename: string
+    formatId: string
+    customExt: string
+    encoding: EncodingSpec
+    lineEnding: LineEnding
+  } | null
+}
+
+export interface UnsupportedFilePromptState {
+  path: string
+  kind: string
+  reason: string
+}
+
+export interface ExitUnsavedPromptState {
+  unsavedCount: number
+  keepDraftsDisabled: boolean
 }
 
 export interface PeekLocationItem {
@@ -62,13 +108,18 @@ export const useUiStore = defineStore('ui', () => {
   const incrementalFindOpen = ref(false)
   const folderPopoverOpen = ref(false)
   const encodingPopoverOpen = ref(false)
+  const languageMenuOpen = ref(false)
   const moreMenuOpen = ref(false)
   const layoutMenuOpen = ref(false)
 
+  const saveSheet = ref<SaveSheetState | null>(null)
+  const saveSheetFocusTick = ref(0)
   const closePrompt = ref<ClosePromptState | null>(null)
-  const filenamePrompt = ref<SaveFilenamePromptState | null>(null)
   const saveErrorPrompt = ref<SaveErrorPromptState | null>(null)
+  const unsupportedFilePrompt = ref<UnsupportedFilePromptState | null>(null)
   const exitFlushFailedPrompt = ref(false)
+  const exitUnsavedPrompt = ref<ExitUnsavedPromptState | null>(null)
+  const migrationConflict = ref<MigrationReport | null>(null)
   const peekPanel = ref<PeekPanelState | null>(null)
   const hunkInspect = ref<HunkInspectState | null>(null)
 
@@ -84,6 +135,7 @@ export const useUiStore = defineStore('ui', () => {
   function closePopovers(): void {
     folderPopoverOpen.value = false
     encodingPopoverOpen.value = false
+    languageMenuOpen.value = false
     moreMenuOpen.value = false
     layoutMenuOpen.value = false
   }
@@ -97,6 +149,16 @@ export const useUiStore = defineStore('ui', () => {
     sidebarOpen.value = !sidebarOpen.value
   }
 
+  function focusOpenSaveSheet(): void {
+    saveSheetFocusTick.value += 1
+  }
+
+  function closeSaveSheet(result: SaveFlowResult): void {
+    const current = saveSheet.value
+    saveSheet.value = null
+    current?.resolve?.(result)
+  }
+
   return {
     sidebarOpen,
     sidebarTab,
@@ -105,12 +167,17 @@ export const useUiStore = defineStore('ui', () => {
     incrementalFindOpen,
     folderPopoverOpen,
     encodingPopoverOpen,
+    languageMenuOpen,
     moreMenuOpen,
     layoutMenuOpen,
+    saveSheet,
+    saveSheetFocusTick,
     closePrompt,
-    filenamePrompt,
     saveErrorPrompt,
+    unsupportedFilePrompt,
     exitFlushFailedPrompt,
+    exitUnsavedPrompt,
+    migrationConflict,
     peekPanel,
     hunkInspect,
     openPalette,
@@ -118,5 +185,7 @@ export const useUiStore = defineStore('ui', () => {
     closePopovers,
     openSidebarTo,
     toggleSidebar,
+    focusOpenSaveSheet,
+    closeSaveSheet,
   }
 })

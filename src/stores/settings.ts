@@ -13,12 +13,16 @@ import type {
 
 export function createDefaultSettings(): AppSettings {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     defaultSaveDir: null,
-    firstSaveMode: 'auto_name_direct',
+    firstSaveMode: 'save_panel',
+    alwaysShowSavePanel: false,
+    legacyFirstSaveMode: null,
+    savePanelUpgradeNoticePending: false,
     namingRule: 'timestamp',
     namingPrefix: '随记',
     namingDateFormat: '%Y-%m-%d %H-%M-%S',
+    defaultFormatId: 'plaintext',
     defaultExtension: 'txt',
     defaultEncoding: 'utf8',
     defaultLineEnding: 'lf',
@@ -49,6 +53,7 @@ export function createDefaultSettings(): AppSettings {
     },
     keymapOverrides: {},
     sidebarUserPreference: null,
+    sidebarWidth: 224,
     recentFiles: [],
     recentFolders: [],
     customTheme: {

@@ -37,8 +37,11 @@ const editorHostRef = ref<HTMLElement | null>(null)
 const diffHostRef = ref<HTMLElement | null>(null)
 const showDiffView = ref(false)
 const diffHunks = ref<DiffHunk[]>([])
+const paneWidth = ref(900)
+const dismissedMetaWarning = ref(false)
 
 let editor: monaco.editor.IStandaloneCodeEditor | null = null
+let resizeObserver: ResizeObserver | null = null
 let diffEditor: monaco.editor.IStandaloneDiffEditor | null = null
 let diffOriginalModel: monaco.editor.ITextModel | null = null
 let diffModifiedModel: monaco.editor.ITextModel | null = null
@@ -71,6 +74,28 @@ const diffBaseLabel = computed(() => {
   }
 })
 
+function normalizeXmlEncodingToSpec(declared: string): 'utf8' | 'utf16_le' | 'utf16_be' | 'gb18030' | 'gbk' | 'windows1252' | null {
+  const norm = declared.trim().toLowerCase().replace(/[_-\s]/g, '')
+  if (norm === 'utf8') return 'utf8'
+  if (norm === 'utf16' || norm === 'utf16le') return 'utf16_le'
+  if (norm === 'utf16be') return 'utf16_be'
+  if (norm === 'gb18030') return 'gb18030'
+  if (norm === 'gbk' || norm === 'gb2312') return 'gbk'
+  if (norm === 'windows1252' || norm === 'iso88591' || norm === 'latin1') return 'windows1252'
+  return null
+}
+
+const xmlEncodingMismatch = computed(() => {
+  const decl = props.doc.xmlDeclaredEncoding
+  if (!decl || props.doc.languageId !== 'xml') return null
+  const expectedSpec = normalizeXmlEncodingToSpec(decl)
+  const actual = props.doc.encoding
+  const actualBase = actual === 'utf8_bom' ? 'utf8' : actual
+  if (!expectedSpec || expectedSpec === actualBase) return null
+  if (expectedSpec === 'gbk' && actualBase === 'gb18030') return null
+  return { declared: decl, suggestedSpec: expectedSpec }
+})
+
 function buildEditorOptions(): monaco.editor.IStandaloneEditorConstructionOptions {
   const opts = viewOpts.value
   const isPlain = opts.isPlainText
@@ -82,9 +107,15 @@ function buildEditorOptions(): monaco.editor.IStandaloneEditorConstructionOption
       ? '"SF Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace'
       : '"Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace'
 
+  // 按当前编辑分栏真实宽度计算左边距（24–48px）；仅在专注模式启用居中窄栏，滚动条始终贴最右侧边缘
+  let plainLeftPadding = Math.min(48, Math.max(24, Math.round(paneWidth.value * 0.038)))
+  if (uiStore.distractionFree && paneWidth.value > 820) {
+    plainLeftPadding = Math.max(48, Math.round((paneWidth.value - 740) / 2))
+  }
+
   return {
     theme: isDark.value ? 'frostnote-dark' : 'frostnote-light',
-    automaticLayout: true,
+    automaticLayout: false,
     fontFamily,
     fontSize: opts.fontSize,
     lineHeight: Math.round(opts.fontSize * opts.lineHeight),
@@ -94,7 +125,7 @@ function buildEditorOptions(): monaco.editor.IStandaloneEditorConstructionOption
     lineNumbersMinChars: opts.lineNumbers ? 3 : 0,
     glyphMargin: !isPlain || props.doc.bookmarks.length > 0 || diffHunks.value.length > 0,
     folding: !isPlain,
-    lineDecorationsWidth: opts.lineNumbers ? 14 : 8,
+    lineDecorationsWidth: opts.lineNumbers ? 14 : isPlain ? plainLeftPadding : 12,
     minimap: { enabled: opts.minimap },
     guides: { indentation: !isPlain, bracketPairs: !isPlain },
     renderLineHighlight: isPlain ? 'none' : 'line',
@@ -105,8 +136,8 @@ function buildEditorOptions(): monaco.editor.IStandaloneEditorConstructionOption
     cursorSmoothCaretAnimation: 'on',
     cursorWidth: 2,
     padding: {
-      top: isPlain ? 42 : 16,
-      bottom: 80,
+      top: isPlain ? 28 : 14,
+      bottom: 64,
     },
     tabSize: opts.tabSize,
     insertSpaces: true,
@@ -116,6 +147,8 @@ function buildEditorOptions(): monaco.editor.IStandaloneEditorConstructionOption
     overviewRulerLanes: 0,
     hideCursorInOverviewRuler: true,
     scrollbar: {
+      vertical: 'auto',
+      horizontal: 'auto',
       verticalScrollbarSize: 8,
       horizontalScrollbarSize: 8,
       useShadows: false,
@@ -345,6 +378,13 @@ function mountEditor(): void {
       const model = editor?.getModel()
       const sels = editor?.getSelections()
       if (model && sels) {
+        let selectedChars = 0
+        for (const s of sels) {
+          if (!s.isEmpty()) {
+            selectedChars += model.getValueInRange(s).length
+          }
+        }
+        props.doc.selectedCharCount = selectedChars
         recordSoftSelection(props.doc.docId, model.getAlternativeVersionId(), sels)
       }
     }),
@@ -368,6 +408,21 @@ function mountEditor(): void {
   )
 
   attachDocument(props.doc)
+
+  // 用分栏实际宽度即时重算布局与内边距，避免侧栏/分栏切换时首行跳出视野或滚动条错位
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect
+      if (!rect || !editor) return
+      const nextWidth = Math.round(rect.width)
+      if (nextWidth > 0 && nextWidth !== paneWidth.value) {
+        paneWidth.value = nextWidth
+        editor.updateOptions(buildEditorOptions())
+      }
+      editor.layout({ width: rect.width, height: rect.height })
+    })
+    resizeObserver.observe(editorHostRef.value)
+  }
 }
 
 function disposeDiffEditor(): void {
@@ -407,6 +462,7 @@ watch(
   () => props.doc.docId,
   () => {
     showDiffView.value = false
+    dismissedMetaWarning.value = false
     disposeDiffEditor()
     attachDocument(props.doc)
   },
@@ -438,10 +494,11 @@ watch(
 )
 
 watch(
-  [viewOpts, isDark],
+  [viewOpts, isDark, () => uiStore.distractionFree],
   () => {
     if (editor) {
       editor.updateOptions(buildEditorOptions())
+      editor.layout()
     }
     if (diffEditor) {
       monaco.editor.setTheme(isDark.value ? 'frostnote-dark' : 'frostnote-light')
@@ -475,6 +532,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (diffTimer) clearTimeout(diffTimer)
   if (spellTimer) clearTimeout(spellTimer)
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  }
   if (editor && currentBoundDocId) {
     savePaneViewState(props.pane, currentBoundDocId, editor)
   }
@@ -491,7 +552,14 @@ onBeforeUnmount(() => {
 })
 
 async function overwriteDiskAnyway(): Promise<void> {
-  await docsStore.saveDocumentById(props.doc.docId, { forceOverwrite: true })
+  await docsStore.saveBoundDocumentInPlace(props.doc.docId, { forceOverwrite: true })
+}
+
+async function reopenByXmlDeclaredEncoding(): Promise<void> {
+  if (!props.doc.boundPath || !xmlEncodingMismatch.value) return
+  await docsStore.openFileFromPath(props.doc.boundPath, {
+    forcedEncoding: xmlEncodingMismatch.value.suggestedSpec,
+  })
 }
 
 defineExpose({
@@ -511,9 +579,50 @@ defineExpose({
         <button class="btn-quiet" @click="showDiffView = !showDiffView">
           {{ showDiffView ? '返回编辑' : '查看差异' }}
         </button>
-        <button class="btn-quiet" @click="docsStore.saveDocumentAs(doc.docId)">另存副本</button>
+        <button class="btn-quiet" @click="docsStore.requestManualSave(doc.docId, 'save_copy')">另存副本</button>
         <button class="btn-quiet" @click="docsStore.revertDocumentToDisk(doc.docId)">重新载入</button>
         <button class="btn-danger" @click="overwriteDiskAnyway">确认覆盖</button>
+      </div>
+    </div>
+
+    <!-- XML 编码声明矛盾 / 混合换行 / 解码替换 / RTF 源码温和提示条（不篡改原文） -->
+    <div
+      v-else-if="
+        !dismissedMetaWarning &&
+        (xmlEncodingMismatch || doc.hadEncodingReplacement || doc.hasMixedLineEndings || doc.isRtfSource)
+      "
+      class="meta-notice-bar"
+    >
+      <span class="meta-notice-text">
+        <template v-if="xmlEncodingMismatch">
+          XML 声明编码为 {{ xmlEncodingMismatch.declared }}，与当前打开编码不一致（不会自动修改原文声明）。
+        </template>
+        <template v-else-if="doc.hadEncodingReplacement">
+          文件按当前编码解码时出现替换字符，建议重新选择原编码打开或另存副本以避免有损覆盖。
+        </template>
+        <template v-else-if="doc.hasMixedLineEndings">
+          检测到文件混合使用 LF 与 CRLF 换行，保存时将统一按当前选定换行符写出。
+        </template>
+        <template v-else-if="doc.isRtfSource">
+          RTF 富文本当前以纯文本源码模式查看，不执行富文本版式渲染。
+        </template>
+      </span>
+      <div class="conflict-actions">
+        <button
+          v-if="xmlEncodingMismatch && doc.boundPath"
+          class="btn-quiet"
+          @click="reopenByXmlDeclaredEncoding"
+        >
+          按 {{ xmlEncodingMismatch.declared }} 重开
+        </button>
+        <button
+          v-if="doc.hadEncodingReplacement || doc.hasMixedLineEndings"
+          class="btn-quiet"
+          @click="docsStore.requestManualSave(doc.docId, 'save_copy')"
+        >
+          另存副本…
+        </button>
+        <button class="btn-quiet" @click="dismissedMetaWarning = true">知道了</button>
       </div>
     </div>
 
@@ -590,7 +699,6 @@ defineExpose({
       v-show="!showDiffView"
       ref="editorHostRef"
       class="monaco-host"
-      :class="{ 'plain-inset': viewOpts.isPlainText && !viewOpts.lineNumbers }"
     />
   </div>
 </template>
@@ -611,11 +719,24 @@ defineExpose({
 .monaco-host {
   flex: 1;
   width: 100%;
+  min-width: 0;
   min-height: 0;
 }
 
-.monaco-host.plain-inset {
-  padding: 0 clamp(20px, 10vw, 130px);
+.meta-notice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--bg-statusbar);
+  border-bottom: 1px solid var(--border-hairline);
+  font-size: 12px;
+}
+
+.meta-notice-text {
+  color: var(--text-secondary);
 }
 
 .conflict-bar {

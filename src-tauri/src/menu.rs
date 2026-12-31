@@ -80,6 +80,7 @@ pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> 
                 true,
                 Some("CmdOrCtrl+Shift+S"),
             )?,
+            &MenuItem::with_id(app, "file.saveCopy", "保存副本…", true, None::<&str>)?,
             &MenuItem::with_id(
                 app,
                 "file.saveAll",

@@ -2,7 +2,15 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { ipc, parseIpcError } from '../ipc/bridge'
 import { useSettingsStore } from './settings'
+import { useUiStore, type SaveFlowResult, type SaveSheetMode } from './ui'
 import { detectLanguageFromFilename } from '../editor/languages'
+import {
+  applyFormatToFilename,
+  detectFormatFromFilename,
+  getDefaultFormatIdForLanguage,
+  normalizeClientExtension,
+  suggestFormatFromContent,
+} from '../editor/formats'
 import {
   computeTextStats,
   disposeMonacoModel,
@@ -16,6 +24,8 @@ import type {
   DraftSummary,
   EditorDocument,
   EncodingSpec,
+  ExplicitConflictResolution,
+  FileIdentity,
   LayoutMode,
   LineEnding,
   SessionSnapshot,
@@ -24,6 +34,8 @@ import type {
 
 interface ClosedTabEntry {
   title: string
+  userSetTitle: boolean
+  preferredFormatId: string | null
   boundPath: string | null
   content: string
   encoding: EncodingSpec
@@ -51,8 +63,21 @@ export function dirnameOf(path: string): string {
   return idx > 0 ? normalized.slice(0, idx) : normalized
 }
 
+export function joinDirAndName(dir: string, name: string): string {
+  if (!dir) return name
+  const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/'
+  const cleanDir = dir.replace(/[\\/]+$/, '')
+  return `${cleanDir}${sep}${name}`
+}
+
+function isLegacyDefaultUntitledTitle(title: string): boolean {
+  const trimmed = title.trim()
+  return trimmed === '未命名' || /^未命名\.[a-zA-Z0-9._-]+$/.test(trimmed)
+}
+
 export const useDocumentsStore = defineStore('documents', () => {
   const settingsStore = useSettingsStore()
+  const uiStore = useUiStore()
 
   const docs = ref<EditorDocument[]>([])
   const activeDocId = ref<string | null>(null)
@@ -129,6 +154,10 @@ export const useDocumentsStore = defineStore('documents', () => {
     return !doc.boundPath && doc.content.length === 0 && doc.revision === doc.savedRevision
   }
 
+  function isSaveSheetOpenFor(docId: string): boolean {
+    return uiStore.saveSheet?.docId === docId
+  }
+
   function getDocForPane(slot: PaneSlot): EditorDocument | null {
     const targetId = slot === 0 ? activeDocId.value : paneDocIds.value[slot]
     return (
@@ -162,7 +191,6 @@ export const useDocumentsStore = defineStore('documents', () => {
     for (let i = 1; i < count; i++) {
       const existing = paneDocIds.value[i]
       if (!existing || !docs.value.some((d) => d.docId === existing)) {
-        // 优先展示不同的打开标签，无更多标签时同文件多视图对照
         const candidate = docs.value[i]?.docId ?? fallback
         paneDocIds.value[i] = candidate
       }
@@ -294,12 +322,16 @@ export const useDocumentsStore = defineStore('documents', () => {
     treeTargetDir?: string | null
     activate?: boolean
   }): EditorDocument {
-    const ext = settingsStore.settings.defaultExtension.trim().replace(/^\.+/, '') || 'txt'
-    const title = `未命名.${ext}`
-    const languageId = detectLanguageFromFilename(title)
+    // 区分临时标题与磁盘文件名：新稿不预设后缀，首次保存时由保存面板确认格式
+    const defaultExt = normalizeClientExtension(settingsStore.settings.defaultExtension)
+    const initialLanguageId = defaultExt
+      ? detectLanguageFromFilename(`untitled.${defaultExt}`)
+      : 'plaintext'
     const doc: EditorDocument = {
       docId: genId(),
-      title,
+      title: '未命名',
+      userSetTitle: false,
+      preferredFormatId: null,
       boundPath: null,
       overrideSaveDir: opts?.overrideSaveDir ?? null,
       treeTargetDir: opts?.treeTargetDir ?? null,
@@ -309,9 +341,10 @@ export const useDocumentsStore = defineStore('documents', () => {
       diffBaseText: null,
       encoding: settingsStore.settings.defaultEncoding,
       lineEnding: settingsStore.settings.defaultLineEnding,
-      languageId,
+      languageId: initialLanguageId,
       revision: 0,
       savedRevision: 0,
+      draftSavedRevision: null,
       saveStatus: 'idle',
       saveError: null,
       saveErrorCode: null,
@@ -322,6 +355,7 @@ export const useDocumentsStore = defineStore('documents', () => {
       cursorColumn: 1,
       scrollTop: 0,
       selectionCount: 1,
+      selectedCharCount: 0,
       wordCount: 0,
       charCount: 0,
       isLargeFilePreview: false,
@@ -329,6 +363,9 @@ export const useDocumentsStore = defineStore('documents', () => {
       largeFileTotalBytes: 0,
       externalConflict: null,
       hadEncodingReplacement: false,
+      hasMixedLineEndings: false,
+      xmlDeclaredEncoding: null,
+      isRtfSource: false,
     }
     ensureMonacoModel(doc.docId, '', doc.languageId)
     docs.value.push(doc)
@@ -356,6 +393,16 @@ export const useDocumentsStore = defineStore('documents', () => {
     try {
       if (!opts?.forceFullMode) {
         const inspection = await ipc.inspectFile(path)
+        if (inspection.unsupportedKind) {
+          uiStore.unsupportedFilePrompt = {
+            path,
+            kind: inspection.unsupportedKind,
+            reason:
+              inspection.unsupportedReason ?? '此格式暂不支持直接文本编辑，可使用系统默认应用打开。',
+          }
+          return null
+        }
+
         if (inspection.recommendChunkedPreview) {
           if (existing) {
             existing.isLargeFilePreview = true
@@ -368,6 +415,8 @@ export const useDocumentsStore = defineStore('documents', () => {
           const doc: EditorDocument = {
             docId: genId(),
             title,
+            userSetTitle: true,
+            preferredFormatId: null,
             boundPath: path,
             overrideSaveDir: null,
             treeTargetDir: null,
@@ -380,6 +429,7 @@ export const useDocumentsStore = defineStore('documents', () => {
             languageId: detectLanguageFromFilename(title),
             revision: 0,
             savedRevision: 0,
+            draftSavedRevision: null,
             saveStatus: 'saved',
             saveError: null,
             saveErrorCode: null,
@@ -390,6 +440,7 @@ export const useDocumentsStore = defineStore('documents', () => {
             cursorColumn: 1,
             scrollTop: 0,
             selectionCount: 1,
+            selectedCharCount: 0,
             wordCount: 0,
             charCount: 0,
             isLargeFilePreview: true,
@@ -397,6 +448,9 @@ export const useDocumentsStore = defineStore('documents', () => {
             largeFileTotalBytes: inspection.totalBytes,
             externalConflict: null,
             hadEncodingReplacement: false,
+            hasMixedLineEndings: false,
+            xmlDeclaredEncoding: null,
+            isRtfSource: false,
           }
           replaceSingleUntouchedBlankIfNeeded(doc)
           activateDocument(doc.docId)
@@ -417,6 +471,7 @@ export const useDocumentsStore = defineStore('documents', () => {
         existing.identity = loaded.identity
         existing.revision += 1
         existing.savedRevision = existing.revision
+        existing.draftSavedRevision = null
         existing.saveStatus = 'saved'
         existing.saveError = null
         existing.saveErrorCode = null
@@ -424,6 +479,9 @@ export const useDocumentsStore = defineStore('documents', () => {
         existing.isLargeFilePreview = false
         existing.largeFileReason = null
         existing.hadEncodingReplacement = loaded.hadReplacement
+        existing.hasMixedLineEndings = loaded.hasMixedLineEndings
+        existing.xmlDeclaredEncoding = loaded.xmlDeclaredEncoding
+        existing.isRtfSource = loaded.isRtfSource
         existing.wordCount = stats.wordCount
         existing.charCount = stats.charCount
         ensureMonacoModel(existing.docId, loaded.text, existing.languageId)
@@ -437,6 +495,8 @@ export const useDocumentsStore = defineStore('documents', () => {
       const doc: EditorDocument = {
         docId: genId(),
         title,
+        userSetTitle: true,
+        preferredFormatId: null,
         boundPath: loaded.path,
         overrideSaveDir: null,
         treeTargetDir: null,
@@ -449,6 +509,7 @@ export const useDocumentsStore = defineStore('documents', () => {
         languageId,
         revision: 0,
         savedRevision: 0,
+        draftSavedRevision: null,
         saveStatus: 'saved',
         saveError: null,
         saveErrorCode: null,
@@ -459,6 +520,7 @@ export const useDocumentsStore = defineStore('documents', () => {
         cursorColumn: opts?.column ?? 1,
         scrollTop: 0,
         selectionCount: 1,
+        selectedCharCount: 0,
         wordCount: stats.wordCount,
         charCount: stats.charCount,
         isLargeFilePreview: false,
@@ -466,14 +528,30 @@ export const useDocumentsStore = defineStore('documents', () => {
         largeFileTotalBytes: loaded.identity.byteLen,
         externalConflict: null,
         hadEncodingReplacement: loaded.hadReplacement,
+        hasMixedLineEndings: loaded.hasMixedLineEndings,
+        xmlDeclaredEncoding: loaded.xmlDeclaredEncoding,
+        isRtfSource: loaded.isRtfSource,
       }
       ensureMonacoModel(doc.docId, doc.content, doc.languageId)
       replaceSingleUntouchedBlankIfNeeded(doc)
       activateDocument(doc.docId)
       await settingsStore.recordRecentFile(loaded.path)
+      if (loaded.isRtfSource) {
+        showToast('已以 RTF 纯文本源码模式打开（非富文本渲染）')
+      } else if (loaded.hadReplacement) {
+        showToast('文件解码出现替换字符，建议点击右下角编码按原编码重新打开以避免有损覆盖', true)
+      }
       return doc
     } catch (err) {
       const parsed = parseIpcError(err)
+      if (parsed.code === 'unsupported_file_format') {
+        uiStore.unsupportedFilePrompt = {
+          path,
+          kind: 'binary',
+          reason: parsed.message,
+        }
+        return null
+      }
       showToast(`打开文件失败：${parsed.message}`, true)
       return null
     }
@@ -505,7 +583,12 @@ export const useDocumentsStore = defineStore('documents', () => {
     doc.wordCount = stats.wordCount
     doc.charCount = stats.charCount
 
-    if (doc.saveStatus === 'saved' || doc.saveStatus === 'error') {
+    // 新改动立即重置旧的 saved / draft_saved / error 状态，杜绝虚假“草稿已保留”
+    if (
+      doc.saveStatus === 'saved' ||
+      doc.saveStatus === 'draft_saved' ||
+      doc.saveStatus === 'error'
+    ) {
       doc.saveStatus = 'idle'
     }
 
@@ -514,14 +597,21 @@ export const useDocumentsStore = defineStore('documents', () => {
     }
 
     const autoMode = settingsStore.settings.autoSaveBoundFiles
-    if (autoMode.mode === 'after_delay' && doc.boundPath && !doc.externalConflict) {
+    if (
+      autoMode.mode === 'after_delay' &&
+      doc.boundPath &&
+      !doc.externalConflict &&
+      !isSaveSheetOpenFor(doc.docId)
+    ) {
       const prev = autoSaveTimers.get(doc.docId)
       if (prev) clearTimeout(prev)
       autoSaveTimers.set(
         doc.docId,
         setTimeout(() => {
           autoSaveTimers.delete(doc.docId)
-          void saveDocumentById(doc.docId)
+          if (!isSaveSheetOpenFor(doc.docId) && doc.boundPath && !doc.externalConflict) {
+            void saveBoundDocumentInPlace(doc.docId)
+          }
         }, autoMode.delay_ms),
       )
     }
@@ -551,6 +641,10 @@ export const useDocumentsStore = defineStore('documents', () => {
     if (!doc || doc.isLargeFilePreview) return true
     if (!settingsStore.settings.keepDrafts) return true
     if (!isDirty(doc) && !doc.boundPath && doc.content.length === 0) return true
+    if (!isDirty(doc)) return true
+
+    const snapshotRev = doc.revision
+    const snapshotContent = doc.content
 
     try {
       await ipc.saveDraft({
@@ -559,15 +653,25 @@ export const useDocumentsStore = defineStore('documents', () => {
         boundPath: doc.boundPath,
         overrideSaveDir: doc.overrideSaveDir,
         treeTargetDir: doc.treeTargetDir,
-        content: doc.content,
+        content: snapshotContent,
         encoding: doc.encoding,
         lineEnding: doc.lineEnding,
         languageId: doc.languageId,
-        revision: doc.revision,
+        revision: snapshotRev,
         baseDiskHash: doc.identity?.blake3Hash ?? null,
         updatedAtMs: Date.now(),
       })
-      if (doc.saveStatus === 'idle' && isDirty(doc)) {
+
+      // 异步回执竞态保护：若写入草稿期间该文档已经正式保存成功，立即清理草稿，不让已保存文件重现于草稿列表
+      if (!isDirty(doc)) {
+        await ipc.removeDraft(doc.docId).catch(() => {})
+        await refreshDraftSummaries()
+        return true
+      }
+
+      // 仅当本次成功写入的版本号匹配当前最新版本时，才标记“草稿已保留”
+      if (doc.revision === snapshotRev && doc.saveStatus !== 'saving') {
+        doc.draftSavedRevision = snapshotRev
         doc.saveStatus = 'draft_saved'
       }
       await refreshDraftSummaries()
@@ -615,35 +719,118 @@ export const useDocumentsStore = defineStore('documents', () => {
     return next
   }
 
-  async function saveDocumentById(
+  /**
+   * 为保存面板准备初始状态（不修改原文档任何属性，重复打开/切换格式/取消均不消耗序号）。
+   */
+  async function prepareSaveSheetParams(doc: EditorDocument, mode: SaveSheetMode) {
+    const candidate = await ipc.suggestSaveCandidate(doc.content).catch(() => ({
+      stem: `随记 ${new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '-')}`,
+      defaultDir: settingsStore.effectiveDefaultSaveDir,
+      isSystemDefaultDir: !settingsStore.settings.defaultSaveDir?.trim(),
+    }))
+
+    // 1. 决定默认目录及是否保留系统默认来源（用于首次按需创建“文稿/随手笔记”）
+    let targetDir: string
+    let useSystemDefaultDir = false
+    if (doc.boundPath) {
+      targetDir = dirnameOf(doc.boundPath)
+      useSystemDefaultDir = false
+    } else if (doc.overrideSaveDir) {
+      targetDir = doc.overrideSaveDir
+      useSystemDefaultDir = false
+    } else if (doc.treeTargetDir) {
+      targetDir = doc.treeTargetDir
+      useSystemDefaultDir = false
+    } else {
+      targetDir = candidate.defaultDir || settingsStore.effectiveDefaultSaveDir
+      useSystemDefaultDir = candidate.isSystemDefaultDir
+    }
+
+    // 2. 决定预选格式、自定义后缀与候选文件名（严格遵守第 4.2 节优先级）
+    let formatId: string
+    let customExt = ''
+    let initialName: string
+    let contentSuggestion: { formatId: string; reason: string } | null = null
+    let usedSequenceSuggestion = false
+
+    const globalFormatId =
+      settingsStore.settings.defaultFormatId ||
+      detectFormatFromFilename(`a.${settingsStore.settings.defaultExtension || 'txt'}`).formatId
+    const globalCustomExt =
+      globalFormatId === 'custom'
+        ? normalizeClientExtension(settingsStore.settings.defaultExtension)
+        : ''
+
+    if (doc.boundPath) {
+      const detected = detectFormatFromFilename(doc.title)
+      formatId = detected.formatId
+      customExt = detected.customExt
+      initialName = doc.title
+    } else if (doc.userSetTitle && !isLegacyDefaultUntitledTitle(doc.title)) {
+      const detected = detectFormatFromFilename(doc.title)
+      if (detected.ext || detected.formatId !== 'exact') {
+        formatId = detected.formatId
+        customExt = detected.customExt
+        initialName = doc.title
+      } else {
+        formatId =
+          doc.preferredFormatId ??
+          (doc.languageId !== 'plaintext'
+            ? getDefaultFormatIdForLanguage(doc.languageId, globalFormatId)
+            : globalFormatId)
+        customExt = formatId === 'custom' ? globalCustomExt : ''
+        initialName = applyFormatToFilename(doc.title, formatId, customExt)
+      }
+    } else {
+      // 未绑定且无主动命名：本篇选择格式 > 手动语言 > 轻量内容建议 > 全局默认格式
+      const heuristic = suggestFormatFromContent(doc.content)
+      if (doc.preferredFormatId) {
+        formatId = doc.preferredFormatId
+      } else if (doc.languageId !== 'plaintext') {
+        formatId = getDefaultFormatIdForLanguage(doc.languageId, globalFormatId)
+      } else if (heuristic) {
+        formatId = heuristic.formatId
+        contentSuggestion = heuristic
+      } else {
+        formatId = globalFormatId
+      }
+      customExt = formatId === 'custom' ? globalCustomExt : ''
+      initialName = applyFormatToFilename(candidate.stem, formatId, customExt)
+      usedSequenceSuggestion = settingsStore.settings.namingRule === 'sequential'
+    }
+
+    return {
+      docId: doc.docId,
+      mode,
+      initialName,
+      targetDir,
+      useSystemDefaultDir,
+      formatId,
+      customExt,
+      encoding: doc.encoding,
+      lineEnding: doc.lineEnding,
+      contentSuggestion,
+      usedSequenceSuggestion,
+    }
+  }
+
+  /**
+   * 已有路径文档直接原地原子写回（普通 ⌘S 及后台自动保存共用）。
+   */
+  async function saveBoundDocumentInPlace(
     docId: string,
-    opts?: {
-      explicitFilename?: string | null
-      overwriteExplicit?: boolean
-      forceOverwrite?: boolean
-    },
+    opts?: { forceOverwrite?: boolean },
   ): Promise<{
     ok: boolean
     errorCode?: string
     errorMessage?: string
-    needsPromptFilename?: boolean
-    needsSystemDialog?: boolean
   }> {
     return enqueueSave(docId, async () => {
       const doc = docs.value.find((d) => d.docId === docId)
-      if (!doc) return { ok: false, errorMessage: '文档不存在' }
+      if (!doc || !doc.boundPath) return { ok: false, errorMessage: '文档尚未绑定磁盘路径' }
       if (doc.isLargeFilePreview) {
         showToast('大文件当前处于只读分块预览模式，禁止截断保存；如需编辑请切换完整模式。', true)
         return { ok: false, errorCode: 'large_file_readonly' }
-      }
-
-      if (!doc.boundPath && !opts?.explicitFilename) {
-        if (settingsStore.settings.firstSaveMode === 'system_save_dialog') {
-          return { ok: false, needsSystemDialog: true }
-        }
-        if (settingsStore.settings.firstSaveMode === 'prompt_file_name') {
-          return { ok: false, needsPromptFilename: true }
-        }
       }
 
       const targetRevision = doc.revision
@@ -657,15 +844,13 @@ export const useDocumentsStore = defineStore('documents', () => {
           docId: doc.docId,
           origin: {
             boundPath: doc.boundPath,
-            overrideSaveDir: doc.overrideSaveDir,
-            treeTargetDir: doc.treeTargetDir,
+            overrideSaveDir: null,
+            treeTargetDir: null,
           },
           text: savedContentSnapshot,
           encoding: doc.encoding,
           lineEnding: doc.lineEnding,
           revision: targetRevision,
-          explicitFilename: opts?.explicitFilename ?? null,
-          overwriteExplicit: opts?.overwriteExplicit ?? false,
           expectedIdentity: doc.identity,
           forceOverwrite: opts?.forceOverwrite ?? false,
         })
@@ -678,23 +863,16 @@ export const useDocumentsStore = defineStore('documents', () => {
         doc.diskBaseText = savedContentSnapshot
         if (doc.diffBaseMode === 'disk') doc.diffBaseText = savedContentSnapshot
         doc.externalConflict = null
-        doc.overrideSaveDir = null
-        doc.treeTargetDir = null
-
-        const nextLang = detectLanguageFromFilename(doc.title)
-        if (doc.languageId === 'plaintext' && nextLang !== 'plaintext') {
-          doc.languageId = nextLang
-          setModelLanguage(doc.docId, nextLang)
-        }
 
         if (res.savedRevision === doc.revision) {
           doc.savedRevision = res.savedRevision
+          doc.draftSavedRevision = null
           doc.saveStatus = 'saved'
           await ipc.removeDraft(doc.docId).catch(() => {})
           await refreshDraftSummaries()
         } else {
           doc.savedRevision = res.savedRevision
-          doc.saveStatus = 'draft_saved'
+          doc.saveStatus = 'idle'
           if (settingsStore.settings.keepDrafts) {
             scheduleDraftFlush(doc.docId)
           }
@@ -725,80 +903,275 @@ export const useDocumentsStore = defineStore('documents', () => {
     })
   }
 
-  async function saveDocumentAs(docId: string, customDefaultDir?: string): Promise<boolean> {
-    const doc = docs.value.find((d) => d.docId === docId)
-    if (!doc) return false
-    if (doc.isLargeFilePreview) {
-      showToast('大文件当前处于只读分块预览模式，禁止截断另存。', true)
-      return false
-    }
+  /**
+   * 统一由 SaveSheet 提交至后端的受控落盘方法：
+   * - `save_copy` 只输出副本，不改当前标签绑定、不清除外部冲突、不改变 dirty；
+   * - `first_save` / `save_confirm` / `save_as` 成功后按实际路径更新标题、语法、编码、换行、最近记录，保留撤销历史与选区；
+   * - 失败或重名不改动原文档任何属性，并把详细错误与冲突身份回传给面板展示。
+   */
+  async function executeSaveToTarget(params: {
+    docId: string
+    mode: SaveSheetMode
+    targetDir: string
+    filename: string
+    useSystemDefaultDir: boolean
+    encoding: EncodingSpec
+    lineEnding: LineEnding
+    conflictResolution: ExplicitConflictResolution
+    forceOverwriteBound?: boolean
+    consumeSequenceCounter?: boolean
+  }): Promise<{
+    ok: boolean
+    savedPath?: string
+    errorCode?: string
+    errorMessage?: string
+    existingIdentity?: FileIdentity | null
+    suggestedCopyName?: string | null
+    targetPath?: string | null
+  }> {
+    return enqueueSave(params.docId, async () => {
+      const doc = docs.value.find((d) => d.docId === params.docId)
+      if (!doc) return { ok: false, errorMessage: '文档不存在' }
+      if (doc.isLargeFilePreview) {
+        return {
+          ok: false,
+          errorCode: 'large_file_readonly',
+          errorMessage: '大文件当前处于只读分块预览模式，禁止截断保存。',
+        }
+      }
 
-    const defaultDir =
-      customDefaultDir ??
-      (doc.boundPath
-        ? dirnameOf(doc.boundPath)
-        : doc.overrideSaveDir ?? doc.treeTargetDir ?? settingsStore.effectiveDefaultSaveDir)
-    const suggested = defaultDir ? `${defaultDir}/${doc.title}` : doc.title
-
-    const chosenPath = await ipc.pickSavePath(suggested)
-    if (!chosenPath) return false
-
-    return enqueueSave(docId, async () => {
       const targetRevision = doc.revision
       const snapshot = doc.content
-      doc.saveStatus = 'saving'
-      doc.saveError = null
-      doc.saveErrorCode = null
+      const isCopyOnly = params.mode === 'save_copy'
+      const prevStatus = doc.saveStatus
+
+      if (!isCopyOnly) {
+        doc.saveStatus = 'saving'
+        doc.saveError = null
+        doc.saveErrorCode = null
+      }
+
       try {
-        const res = await ipc.saveDocumentAs({
+        const res = await ipc.saveToTarget({
           docId: doc.docId,
-          targetPath: chosenPath,
+          targetDir: params.targetDir,
+          filename: params.filename,
+          useSystemDefaultDir: params.useSystemDefaultDir,
           text: snapshot,
-          encoding: doc.encoding,
-          lineEnding: doc.lineEnding,
+          encoding: params.encoding,
+          lineEnding: params.lineEnding,
           revision: targetRevision,
+          conflictResolution: params.conflictResolution,
+          currentBoundPath: isCopyOnly ? null : doc.boundPath,
+          expectedBoundIdentity: isCopyOnly ? null : doc.identity,
+          forceOverwriteBound: params.forceOverwriteBound ?? false,
+          consumeSequenceCounter: params.consumeSequenceCounter ?? false,
         })
+
+        if (isCopyOnly) {
+          showToast(`已保存副本：${basenameOf(res.outcome.path)}`)
+          await settingsStore.recordRecentFile(res.outcome.path)
+          return { ok: true, savedPath: res.outcome.path }
+        }
+
         doc.boundPath = res.outcome.path
         doc.title = basenameOf(res.outcome.path)
+        doc.userSetTitle = true
+        doc.preferredFormatId = null
         doc.identity = res.outcome.identity
+        doc.encoding = res.outcome.encoding
+        doc.lineEnding = res.outcome.lineEnding
         doc.diskBaseText = snapshot
         if (doc.diffBaseMode === 'disk') doc.diffBaseText = snapshot
         doc.externalConflict = null
         doc.overrideSaveDir = null
         doc.treeTargetDir = null
+        doc.saveError = null
+        doc.saveErrorCode = null
 
         const nextLang = detectLanguageFromFilename(doc.title)
-        doc.languageId = nextLang
-        setModelLanguage(doc.docId, nextLang)
+        if (doc.languageId !== nextLang) {
+          doc.languageId = nextLang
+          setModelLanguage(doc.docId, nextLang)
+        }
 
         if (res.savedRevision === doc.revision) {
           doc.savedRevision = res.savedRevision
+          doc.draftSavedRevision = null
           doc.saveStatus = 'saved'
           await ipc.removeDraft(doc.docId).catch(() => {})
           await refreshDraftSummaries()
         } else {
+          // 保存期间用户继续输入：确认旧快照版本但保持未保存状态，不误清未保存标记
           doc.savedRevision = res.savedRevision
-          doc.saveStatus = 'draft_saved'
+          doc.saveStatus = 'idle'
+          if (settingsStore.settings.keepDrafts) {
+            scheduleDraftFlush(doc.docId)
+          }
         }
+
         await settingsStore.recordRecentFile(res.outcome.path)
-        return true
+        return { ok: true, savedPath: res.outcome.path }
       } catch (err) {
         const parsed = parseIpcError(err)
-        doc.saveStatus = 'error'
-        doc.saveError = parsed.message
-        doc.saveErrorCode = parsed.code
-        showToast(`另存为失败：${parsed.message}`, true)
-        return false
+        if (!isCopyOnly) {
+          // 重名/校验拦截尚未落盘失败，恢复之前状态；真正写入错误才记录 error
+          if (
+            parsed.code === 'already_exists' ||
+            parsed.code === 'target_changed_during_confirmation' ||
+            parsed.code === 'unsupported_office_target' ||
+            parsed.code === 'invalid_path'
+          ) {
+            doc.saveStatus = prevStatus === 'saving' ? 'idle' : prevStatus
+          } else {
+            doc.saveStatus = 'error'
+            doc.saveError = parsed.message
+            doc.saveErrorCode = parsed.code
+            if (parsed.code === 'external_conflict' && parsed.conflictDiskText != null) {
+              doc.externalConflict = {
+                diskText: parsed.conflictDiskText,
+                diskHash: parsed.conflictDiskHash ?? '',
+                encoding: doc.encoding,
+                lineEnding: doc.lineEnding,
+              }
+            }
+            if (settingsStore.settings.keepDrafts) {
+              void flushDraftNow(doc.docId)
+            }
+          }
+        }
+
+        return {
+          ok: false,
+          errorCode: parsed.code,
+          errorMessage: parsed.message,
+          existingIdentity: parsed.existingIdentity ?? null,
+          suggestedCopyName: parsed.suggestedCopyName ?? null,
+          targetPath: parsed.targetPath ?? null,
+        }
       }
     })
   }
 
-  async function saveAllDocuments(): Promise<void> {
-    for (const doc of docs.value) {
-      if (isDirty(doc) && !doc.isLargeFilePreview) {
-        await saveDocumentById(doc.docId)
-      }
+  /**
+   * 所有人工保存的唯一统一入口（⌘S、⌘⇧S、标签右键、状态栏、目录菜单、关闭保存、全部保存）。
+   * 返回明确的 `'saved' | 'cancelled' | 'failed'`，先完成交互再入保存队列。
+   */
+  async function requestManualSave(
+    docId: string,
+    intent: 'save' | 'save_as' | 'save_copy' = 'save',
+  ): Promise<SaveFlowResult> {
+    const doc = docs.value.find((d) => d.docId === docId)
+    if (!doc) return 'failed'
+
+    if (doc.isLargeFilePreview) {
+      showToast('大文件当前处于只读分块预览模式，禁止截断保存；如需编辑请切换完整模式。', true)
+      return 'failed'
     }
+
+    // 同文档重复按 ⌘S 时聚焦当前已打开面板，不叠弹窗
+    if (uiStore.saveSheet) {
+      if (uiStore.saveSheet.docId === docId) {
+        uiStore.focusOpenSaveSheet()
+        return 'cancelled'
+      }
+      uiStore.focusOpenSaveSheet()
+      return 'cancelled'
+    }
+
+    // 判断是否需要展开统一保存面板
+    const needsSheet =
+      intent === 'save_as' ||
+      intent === 'save_copy' ||
+      !doc.boundPath ||
+      settingsStore.settings.alwaysShowSavePanel
+
+    if (!needsSheet) {
+      const res = await saveBoundDocumentInPlace(docId)
+      if (res.ok) return 'saved'
+      if (res.errorCode && res.errorCode !== 'external_conflict' && res.errorMessage) {
+        uiStore.saveErrorPrompt = {
+          docId,
+          code: res.errorCode,
+          message: res.errorMessage,
+          retryParams: null,
+        }
+      }
+      return 'failed'
+    }
+
+    const mode: SaveSheetMode =
+      intent === 'save_copy'
+        ? 'save_copy'
+        : intent === 'save_as'
+          ? 'save_as'
+          : !doc.boundPath
+            ? 'first_save'
+            : 'save_confirm'
+
+    const prepared = await prepareSaveSheetParams(doc, mode)
+    return new Promise<SaveFlowResult>((resolve) => {
+      uiStore.closePopovers()
+      uiStore.saveSheet = {
+        ...prepared,
+        initialError: null,
+        resolve,
+      }
+    })
+  }
+
+  /**
+   * 全部保存：按文档顺序逐篇保存（未绑定文档逐个弹窗确认）；取消或失败时立即中止后续并汇报准确数量。
+   */
+  async function saveAllDocuments(): Promise<{ savedCount: number; remainingCount: number; stoppedBy: 'completed' | 'cancelled' | 'failed' }> {
+    const targets = docs.value.filter(
+      (d) => !d.isLargeFilePreview && (isDirty(d) || (!d.boundPath && d.content.length > 0)),
+    )
+    if (targets.length === 0) {
+      showToast('所有文档均已是最新保存状态')
+      return { savedCount: 0, remainingCount: 0, stoppedBy: 'completed' }
+    }
+
+    let savedCount = 0
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[i]
+      // 仅切换聚焦，确保用户清楚当前正在保存哪一篇
+      activateDocument(target.docId)
+      const outcome = await requestManualSave(target.docId, 'save')
+      if (outcome === 'saved') {
+        savedCount += 1
+        continue
+      }
+      const remainingCount = targets.length - savedCount
+      if (outcome === 'cancelled') {
+        showToast(`已保存 ${savedCount} 篇，已取消并保留剩余 ${remainingCount} 篇未保存`)
+        return { savedCount, remainingCount, stoppedBy: 'cancelled' }
+      }
+      showToast(`已保存 ${savedCount} 篇，因保存失败已停止，剩余 ${remainingCount} 篇未保存`, true)
+      return { savedCount, remainingCount, stoppedBy: 'failed' }
+    }
+
+    showToast(`已全部保存共 ${savedCount} 篇文档`)
+    return { savedCount, remainingCount: 0, stoppedBy: 'completed' }
+  }
+
+  /** 兼容旧调用名称，转发至统一手动另存为流程 */
+  async function saveDocumentAs(docId: string): Promise<boolean> {
+    return (await requestManualSave(docId, 'save_as')) === 'saved'
+  }
+
+  /** 兼容旧调用名称（仅原地覆写/冲突强写），转发至原地保存 */
+  async function saveDocumentById(
+    docId: string,
+    opts?: { forceOverwrite?: boolean },
+  ): Promise<{ ok: boolean; errorCode?: string; errorMessage?: string }> {
+    const doc = docs.value.find((d) => d.docId === docId)
+    if (!doc) return { ok: false, errorMessage: '文档不存在' }
+    if (doc.boundPath) {
+      return saveBoundDocumentInPlace(docId, opts)
+    }
+    const flow = await requestManualSave(docId, 'save')
+    return { ok: flow === 'saved' }
   }
 
   async function reloadBoundPathsFromDisk(paths: string[]): Promise<void> {
@@ -854,8 +1227,12 @@ export const useDocumentsStore = defineStore('documents', () => {
       doc.identity = loaded.identity
       doc.encoding = loaded.encoding
       doc.lineEnding = loaded.lineEnding
+      doc.hadEncodingReplacement = loaded.hadReplacement
+      doc.hasMixedLineEndings = loaded.hasMixedLineEndings
+      doc.xmlDeclaredEncoding = loaded.xmlDeclaredEncoding
       doc.revision += 1
       doc.savedRevision = doc.revision
+      doc.draftSavedRevision = null
       doc.saveStatus = 'saved'
       doc.saveError = null
       doc.saveErrorCode = null
@@ -894,6 +1271,10 @@ export const useDocumentsStore = defineStore('documents', () => {
     if (!doc) return
     doc.languageId = languageId
     setModelLanguage(doc.docId, languageId)
+    // 未绑定新稿切换语法时同步更新候选格式；已绑定文件只换语法高亮，不改磁盘后缀
+    if (!doc.boundPath) {
+      doc.preferredFormatId = getDefaultFormatIdForLanguage(languageId, 'plaintext')
+    }
   }
 
   function setDocumentOverrideDir(docId: string, dir: string | null): void {
@@ -913,6 +1294,11 @@ export const useDocumentsStore = defineStore('documents', () => {
 
     if (!doc.boundPath) {
       doc.title = trimmed
+      doc.userSetTitle = !isLegacyDefaultUntitledTitle(trimmed)
+      const detected = detectFormatFromFilename(trimmed)
+      if (detected.formatId !== 'exact') {
+        doc.preferredFormatId = detected.formatId
+      }
       const lang = detectLanguageFromFilename(trimmed)
       doc.languageId = lang
       setModelLanguage(doc.docId, lang)
@@ -923,6 +1309,7 @@ export const useDocumentsStore = defineStore('documents', () => {
       const nextPath = await ipc.renameTreeEntry(doc.boundPath, trimmed)
       doc.boundPath = nextPath
       doc.title = basenameOf(nextPath)
+      doc.userSetTitle = true
       if (doc.identity) {
         doc.identity = { ...doc.identity, path: nextPath }
       }
@@ -939,9 +1326,9 @@ export const useDocumentsStore = defineStore('documents', () => {
   async function finalizeCloseTab(
     docId: string,
     mode: 'discard' | 'keep_draft' | 'clean',
-  ): Promise<void> {
+  ): Promise<boolean> {
     const idx = docs.value.findIndex((d) => d.docId === docId)
-    if (idx < 0) return
+    if (idx < 0) return true
     const doc = docs.value[idx]
 
     const t = draftDebounceTimers.get(docId)
@@ -955,12 +1342,18 @@ export const useDocumentsStore = defineStore('documents', () => {
       await ipc.removeDraft(doc.docId).catch(() => {})
       await refreshDraftSummaries()
     } else if (mode === 'keep_draft') {
-      await flushDraftNow(doc.docId)
+      const ok = await flushDraftNow(doc.docId)
+      if (!ok) {
+        showToast('保留草稿写入失败，已留在当前文档避免丢稿', true)
+        return false
+      }
     }
 
     if (!isUntouchedBlank(doc)) {
       closedTabs.value.unshift({
         title: doc.title,
+        userSetTitle: doc.userSetTitle,
+        preferredFormatId: doc.preferredFormatId,
         boundPath: doc.boundPath,
         content: doc.content,
         encoding: doc.encoding,
@@ -979,7 +1372,7 @@ export const useDocumentsStore = defineStore('documents', () => {
       layoutMode.value = 'single'
       const blank = createBlankDocument({ activate: true })
       paneDocIds.value = [blank.docId, null, null, null]
-      return
+      return true
     }
 
     const fallbackId = docs.value[Math.min(idx, docs.value.length - 1)].docId
@@ -991,6 +1384,7 @@ export const useDocumentsStore = defineStore('documents', () => {
         paneDocIds.value[i] = fallbackId
       }
     }
+    return true
   }
 
   async function reopenLastClosedTab(): Promise<void> {
@@ -1002,6 +1396,8 @@ export const useDocumentsStore = defineStore('documents', () => {
     }
     const doc = createBlankDocument({ overrideSaveDir: item.overrideSaveDir, activate: true })
     doc.title = item.title
+    doc.userSetTitle = item.userSetTitle
+    doc.preferredFormatId = item.preferredFormatId
     doc.content = item.content
     doc.encoding = item.encoding
     doc.lineEnding = item.lineEnding
@@ -1024,10 +1420,20 @@ export const useDocumentsStore = defineStore('documents', () => {
     const rec = await ipc.loadDraft(draftDocId)
     if (!rec) return
 
+    // 若该草稿对应的磁盘文件已在另一标签中打开，直接聚焦该标签，避免制造同路径双标签
+    if (rec.boundPath) {
+      const sameBound = docs.value.find((d) => d.boundPath === rec.boundPath)
+      if (sameBound) {
+        activateDocument(sameBound.docId)
+        return
+      }
+    }
+
     let conflict: EditorDocument['externalConflict'] = null
     let identity: EditorDocument['identity'] = null
     let diskText: string | null = null
 
+    // 已绑定文件的草稿严格按 boundPath 与磁盘版本恢复，不按标题猜测归属
     if (rec.boundPath) {
       try {
         const disk = await ipc.openFile(rec.boundPath, rec.encoding)
@@ -1042,14 +1448,21 @@ export const useDocumentsStore = defineStore('documents', () => {
           }
         }
       } catch {
-        // disk missing, still recover draft
+        // disk missing, still recover draft safely
       }
     }
 
     const stats = computeTextStats(rec.content)
+    const displayTitle = !rec.boundPath && isLegacyDefaultUntitledTitle(rec.title) ? '未命名' : rec.title
+    const rev = Math.max(1, rec.revision)
     const doc: EditorDocument = {
       docId: rec.docId,
-      title: rec.title,
+      title: displayTitle,
+      userSetTitle: Boolean(rec.boundPath) || !isLegacyDefaultUntitledTitle(rec.title),
+      preferredFormatId:
+        !rec.boundPath && rec.languageId && rec.languageId !== 'plaintext'
+          ? getDefaultFormatIdForLanguage(rec.languageId, 'plaintext')
+          : null,
       boundPath: rec.boundPath,
       overrideSaveDir: rec.overrideSaveDir,
       treeTargetDir: rec.treeTargetDir,
@@ -1060,8 +1473,9 @@ export const useDocumentsStore = defineStore('documents', () => {
       encoding: rec.encoding,
       lineEnding: rec.lineEnding,
       languageId: rec.languageId || detectLanguageFromFilename(rec.title),
-      revision: Math.max(1, rec.revision),
+      revision: rev,
       savedRevision: 0,
+      draftSavedRevision: rev,
       saveStatus: 'draft_saved',
       saveError: null,
       saveErrorCode: null,
@@ -1072,6 +1486,7 @@ export const useDocumentsStore = defineStore('documents', () => {
       cursorColumn: 1,
       scrollTop: 0,
       selectionCount: 1,
+      selectedCharCount: 0,
       wordCount: stats.wordCount,
       charCount: stats.charCount,
       isLargeFilePreview: false,
@@ -1079,6 +1494,9 @@ export const useDocumentsStore = defineStore('documents', () => {
       largeFileTotalBytes: 0,
       externalConflict: conflict,
       hadEncodingReplacement: false,
+      hasMixedLineEndings: false,
+      xmlDeclaredEncoding: null,
+      isRtfSource: false,
     }
     ensureMonacoModel(doc.docId, doc.content, doc.languageId)
     replaceSingleUntouchedBlankIfNeeded(doc)
@@ -1236,6 +1654,7 @@ export const useDocumentsStore = defineStore('documents', () => {
     showToast,
     isDirty,
     isUntouchedBlank,
+    isSaveSheetOpenFor,
     getDocForPane,
     setPaneDocument,
     activateDocument,
@@ -1255,6 +1674,9 @@ export const useDocumentsStore = defineStore('documents', () => {
     flushDraftNow,
     flushAllDirtyDrafts,
     refreshDraftSummaries,
+    saveBoundDocumentInPlace,
+    executeSaveToTarget,
+    requestManualSave,
     saveDocumentById,
     saveDocumentAs,
     saveAllDocuments,

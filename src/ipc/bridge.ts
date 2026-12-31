@@ -3,11 +3,13 @@ import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialo
 import type {
   AppEnvironmentInfo,
   AppSettings,
+  ConflictMigrationAction,
   DiffHunk,
   DocumentSymbol,
   DraftRecord,
   DraftSummary,
   EncodingSpec,
+  ExplicitConflictResolution,
   ExternalChangeState,
   FileIdentity,
   FuzzyFileMatch,
@@ -19,6 +21,7 @@ import type {
   LargeFileMatch,
   LineEnding,
   LoadedDocument,
+  MigrationStatusResponse,
   ProjectReplacePreview,
   ProjectSearchResult,
   QuickExtFilePreviewResponse,
@@ -26,6 +29,7 @@ import type {
   ReplaceApplyReport,
   ReplaceBatchSummary,
   ReplaceRestoreReport,
+  SaveCandidateSuggestion,
   SaveDocumentResponse,
   SaveOrigin,
   SaveOutcome,
@@ -56,15 +60,21 @@ export function parseIpcError(err: unknown): IpcError {
 
 export const ipc = {
   getAppInfo: () => invoke<AppEnvironmentInfo>('get_app_info'),
+  getMigrationStatus: () => invoke<MigrationStatusResponse>('get_migration_status'),
+  resolveLegacyMigration: (action: ConflictMigrationAction) =>
+    invoke<MigrationStatusResponse>('resolve_legacy_migration', { action }),
   loadSettings: () => invoke<AppSettings>('load_settings'),
   saveSettings: (settings: AppSettings) => invoke<AppSettings>('save_settings', { settings }),
   previewNextPath: (settings: AppSettings) => invoke<string>('preview_next_path', { settings }),
+  suggestSaveCandidate: (content: string) =>
+    invoke<SaveCandidateSuggestion>('suggest_save_candidate', { content }),
   openSettingsWindow: () => invoke<void>('open_settings_window'),
   openNewWindow: () => invoke<string>('open_new_window'),
 
   inspectFile: (path: string) => invoke<LargeFileInspection>('inspect_file', { path }),
   openFile: (path: string, forcedEncoding: EncodingSpec | null = null) =>
     invoke<LoadedDocument>('open_file', { path, forcedEncoding }),
+  openWithSystemApp: (path: string) => invoke<void>('open_with_system_app', { path }),
   readLargeFileChunk: (path: string, byteOffset: number, maxBytes: number) =>
     invoke<LargeFileChunk>('read_large_file_chunk_cmd', { path, byteOffset, maxBytes }),
   searchLargeFile: (path: string, query: string, caseSensitive: boolean, maxMatches = 200) =>
@@ -102,6 +112,39 @@ export const ipc = {
       },
     }),
 
+  saveToTarget: (req: {
+    docId: string
+    targetDir: string
+    filename: string
+    useSystemDefaultDir: boolean
+    text: string
+    encoding: EncodingSpec
+    lineEnding: LineEnding
+    revision: number
+    conflictResolution: ExplicitConflictResolution
+    currentBoundPath?: string | null
+    expectedBoundIdentity?: FileIdentity | null
+    forceOverwriteBound?: boolean
+    consumeSequenceCounter?: boolean
+  }) =>
+    invoke<SaveDocumentResponse>('save_to_target', {
+      req: {
+        docId: req.docId,
+        targetDir: req.targetDir,
+        filename: req.filename,
+        useSystemDefaultDir: req.useSystemDefaultDir,
+        text: req.text,
+        encoding: req.encoding,
+        lineEnding: req.lineEnding,
+        revision: req.revision,
+        conflictResolution: req.conflictResolution,
+        currentBoundPath: req.currentBoundPath ?? null,
+        expectedBoundIdentity: req.expectedBoundIdentity ?? null,
+        forceOverwriteBound: req.forceOverwriteBound ?? false,
+        consumeSequenceCounter: req.consumeSequenceCounter ?? false,
+      },
+    }),
+
   saveDocumentAs: (req: {
     docId: string
     targetPath: string
@@ -109,7 +152,25 @@ export const ipc = {
     encoding: EncodingSpec
     lineEnding: LineEnding
     revision: number
-  }) => invoke<SaveDocumentResponse>('save_document_as', { req }),
+    conflictResolution?: ExplicitConflictResolution | null
+    boundPath?: string | null
+    expectedBoundIdentity?: FileIdentity | null
+    forceOverwrite?: boolean
+  }) =>
+    invoke<SaveDocumentResponse>('save_document_as', {
+      req: {
+        docId: req.docId,
+        targetPath: req.targetPath,
+        text: req.text,
+        encoding: req.encoding,
+        lineEnding: req.lineEnding,
+        revision: req.revision,
+        conflictResolution: req.conflictResolution ?? null,
+        boundPath: req.boundPath ?? null,
+        expectedBoundIdentity: req.expectedBoundIdentity ?? null,
+        forceOverwrite: req.forceOverwrite ?? false,
+      },
+    }),
 
   checkExternalChange: (
     path: string,

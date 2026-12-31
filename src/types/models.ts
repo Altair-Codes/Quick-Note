@@ -9,7 +9,55 @@ export type EncodingSpec =
 
 export type LineEnding = 'lf' | 'crlf'
 
-export type FirstSaveMode = 'auto_name_direct' | 'prompt_file_name' | 'system_save_dialog'
+export type FirstSaveMode =
+  | 'save_panel'
+  | 'auto_name_direct'
+  | 'prompt_file_name'
+  | 'system_save_dialog'
+
+export type MigrationStatus =
+  | 'fresh_install'
+  | 'migrated'
+  | 'already_handled'
+  | 'conflict_pending'
+  | 'skipped_temp_fallback'
+  | 'failed_retryable'
+
+export interface LegacySourceSummary {
+  bundleId: string
+  path: string
+  hasSettings: boolean
+  hasSession: boolean
+  draftCount: number
+  replaceHistoryCount: number
+}
+
+export interface MigrationReport {
+  status: MigrationStatus
+  sourceBundleId: string | null
+  sourceDir: string | null
+  copiedFiles: number
+  message: string | null
+  conflictSource: LegacySourceSummary | null
+}
+
+export interface MigrationStatusResponse {
+  report: MigrationReport
+  settingsLoadWarning: string | null
+}
+
+export type ConflictMigrationAction = 'keep_new' | 'import_drafts_only' | 'import_overwrite'
+
+export type ExplicitConflictResolution =
+  | { mode: 'fail_if_exists' }
+  | { mode: 'keep_both' }
+  | { mode: 'replace_verified'; expected_identity: FileIdentity }
+
+export interface SaveCandidateSuggestion {
+  stem: string
+  defaultDir: string
+  isSystemDefaultDir: boolean
+}
 
 export type NamingRule = 'timestamp' | 'first_non_empty_line' | 'custom_template' | 'sequential'
 
@@ -86,9 +134,13 @@ export interface AppSettings {
   schemaVersion: number
   defaultSaveDir: string | null
   firstSaveMode: FirstSaveMode
+  alwaysShowSavePanel: boolean
+  legacyFirstSaveMode: FirstSaveMode | null
+  savePanelUpgradeNoticePending: boolean
   namingRule: NamingRule
   namingPrefix: string
   namingDateFormat: string
+  defaultFormatId: string | null
   defaultExtension: string
   defaultEncoding: EncodingSpec
   defaultLineEnding: LineEnding
@@ -99,6 +151,7 @@ export interface AppSettings {
   quickExtensions: QuickExtSettings
   keymapOverrides: Record<string, string>
   sidebarUserPreference: boolean | null
+  sidebarWidth: number
   recentFiles: string[]
   recentFolders: string[]
   customTheme: CustomThemeColors
@@ -134,6 +187,9 @@ export interface LoadedDocument {
   encoding: EncodingSpec
   lineEnding: LineEnding
   hadReplacement: boolean
+  hasMixedLineEndings: boolean
+  xmlDeclaredEncoding: string | null
+  isRtfSource: boolean
   identity: FileIdentity
 }
 
@@ -160,6 +216,9 @@ export interface IpcError {
   message: string
   conflictDiskText?: string | null
   conflictDiskHash?: string | null
+  existingIdentity?: FileIdentity | null
+  suggestedCopyName?: string | null
+  targetPath?: string | null
 }
 
 export interface DraftRecord {
@@ -181,6 +240,7 @@ export interface DraftSummary {
   docId: string
   title: string
   boundPath: string | null
+  languageId: string
   preview: string
   updatedAtMs: number
   charCount: number
@@ -350,6 +410,8 @@ export interface LargeFileInspection {
   maxSampledLineBytes: number
   recommendChunkedPreview: boolean
   reason: string | null
+  unsupportedKind: string | null
+  unsupportedReason: string | null
 }
 
 export interface LargeFileChunk {
@@ -398,6 +460,8 @@ export interface ExternalConflictInfo {
 export interface EditorDocument {
   docId: string
   title: string
+  userSetTitle: boolean
+  preferredFormatId: string | null
   boundPath: string | null
   overrideSaveDir: string | null
   treeTargetDir: string | null
@@ -410,6 +474,7 @@ export interface EditorDocument {
   languageId: string
   revision: number
   savedRevision: number
+  draftSavedRevision: number | null
   saveStatus: DocumentSaveStatus
   saveError: string | null
   saveErrorCode: string | null
@@ -420,6 +485,7 @@ export interface EditorDocument {
   cursorColumn: number
   scrollTop: number
   selectionCount: number
+  selectedCharCount: number
   wordCount: number
   charCount: number
   isLargeFilePreview: boolean
@@ -427,4 +493,7 @@ export interface EditorDocument {
   largeFileTotalBytes: number
   externalConflict: ExternalConflictInfo | null
   hadEncodingReplacement: boolean
+  hasMixedLineEndings: boolean
+  xmlDeclaredEncoding: string | null
+  isRtfSource: boolean
 }

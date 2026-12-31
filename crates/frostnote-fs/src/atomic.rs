@@ -3,14 +3,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use frostnote_core::{
-    candidate_with_counter, decode_bytes, encode_text_strict, validate_explicit_filename,
+    candidate_with_counter, decode_bytes, encode_text_strict, is_blocked_office_filename,
+    split_filename_stem_and_ext, suggest_non_conflicting_name, validate_explicit_filename,
     EncodingSpec, LineEnding,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::FsError;
-use crate::identity::{compute_identity_from_bytes, FileIdentity};
+use crate::identity::{compute_identity_from_bytes, read_file_identity, FileIdentity};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +20,17 @@ pub struct SaveOutcome {
     pub identity: FileIdentity,
     pub encoding: EncodingSpec,
     pub line_ending: LineEnding,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ExplicitConflictResolution {
+    /// 排他创建；若目标已存在则返回 `AlreadyExistsWithIdentity` 交由用户决策
+    FailIfExists,
+    /// 同名时按 `名称 (2).ext` 顺延排他创建，绝不覆盖已有文件
+    KeepBoth,
+    /// 经用户确认替换，写入前必须再次核对目标身份与内容哈希完全未变
+    ReplaceVerified { expected_identity: FileIdentity },
 }
 
 fn open_exclusive_new(path: &Path) -> std::io::Result<File> {
@@ -57,6 +69,31 @@ fn ensure_target_directory(dir: &Path, allow_create_dir_lazily: bool) -> Result<
     Err(FsError::DirectoryUnavailable { path: dir_str })
 }
 
+fn write_exclusive_file(
+    dir: &Path,
+    target_path: &Path,
+    bytes: &[u8],
+    encoding: EncodingSpec,
+    line_ending: LineEnding,
+) -> Result<SaveOutcome, std::io::Error> {
+    let mut file = open_exclusive_new(target_path)?;
+    if let Err(err) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(target_path);
+        return Err(err);
+    }
+    drop(file);
+    sync_parent_dir(dir);
+    let meta = fs::metadata(target_path)?;
+    let identity = compute_identity_from_bytes(target_path, &meta, bytes);
+    Ok(SaveOutcome {
+        path: target_path.to_string_lossy().into_owned(),
+        identity,
+        encoding,
+        line_ending,
+    })
+}
+
 /// 在目标目录内以 OS 级排他方式创建自动命名文件；遇到重名自动顺延 ` (2)`、` (3)`，彻底杜绝竞态覆盖。
 pub fn create_exclusive_auto_named(
     dir: &Path,
@@ -72,29 +109,8 @@ pub fn create_exclusive_auto_named(
     for attempt in 0u32..10_000 {
         let candidate_name = candidate_with_counter(stem, ext, attempt);
         let candidate_path = dir.join(&candidate_name);
-        match open_exclusive_new(&candidate_path) {
-            Ok(mut file) => {
-                if let Err(err) = file.write_all(bytes).and_then(|_| file.sync_all()) {
-                    drop(file);
-                    let _ = fs::remove_file(&candidate_path);
-                    return Err(FsError::from_io(
-                        candidate_path.to_string_lossy().into_owned(),
-                        err,
-                    ));
-                }
-                drop(file);
-                sync_parent_dir(dir);
-                let meta = fs::metadata(&candidate_path).map_err(|e| {
-                    FsError::from_io(candidate_path.to_string_lossy().into_owned(), e)
-                })?;
-                let identity = compute_identity_from_bytes(&candidate_path, &meta, bytes);
-                return Ok(SaveOutcome {
-                    path: candidate_path.to_string_lossy().into_owned(),
-                    identity,
-                    encoding,
-                    line_ending,
-                });
-            }
+        match write_exclusive_file(dir, &candidate_path, bytes, encoding, line_ending) {
+            Ok(outcome) => return Ok(outcome),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(err) => {
                 return Err(FsError::from_io(
@@ -110,7 +126,101 @@ pub fn create_exclusive_auto_named(
     })
 }
 
-/// 按用户手输文件名创建或覆写（`overwrite = false` 时排他创建，若同名返回 `AlreadyExists` 交由用户决定）。
+/// 受控显式目标写入（支持新稿首次保存、另存为、保存副本）：
+/// - 拒绝将纯文本冒充保存为 Word/Excel/PDF 等受限办公格式；
+/// - 默认先排他创建，重名返回当前目标的身份指纹和顺延建议名；
+/// - 选择「保留两份」时按 `名称 (2).ext` 排他创建；
+/// - 选择「替换」时写入前再次核对目标存在性、内容哈希与 inode 身份，等待确认期间如有变化立即中止并重新询问。
+pub fn save_to_explicit_target(
+    dir: &Path,
+    allow_create_dir_lazily: bool,
+    raw_filename: &str,
+    bytes: &[u8],
+    encoding: EncodingSpec,
+    line_ending: LineEnding,
+    resolution: ExplicitConflictResolution,
+) -> Result<SaveOutcome, FsError> {
+    ensure_target_directory(dir, allow_create_dir_lazily)?;
+    let valid_name = validate_explicit_filename(raw_filename)?;
+    let target_path = dir.join(&valid_name);
+    let target_str = target_path.to_string_lossy().into_owned();
+
+    if is_blocked_office_filename(&valid_name) {
+        return Err(FsError::UnsupportedOfficeTarget { path: target_str });
+    }
+
+    match resolution {
+        ExplicitConflictResolution::FailIfExists => {
+            match write_exclusive_file(dir, &target_path, bytes, encoding, line_ending) {
+                Ok(outcome) => Ok(outcome),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let existing_identity = read_file_identity(&target_path).ok().map(Box::new);
+                    let suggested_copy_name = suggest_non_conflicting_name(dir, &valid_name);
+                    Err(FsError::AlreadyExistsWithIdentity {
+                        path: target_str,
+                        existing_identity,
+                        suggested_copy_name,
+                    })
+                }
+                Err(err) => Err(FsError::from_io(target_str, err)),
+            }
+        }
+        ExplicitConflictResolution::KeepBoth => {
+            let (stem, ext) = split_filename_stem_and_ext(&valid_name);
+            create_exclusive_auto_named(
+                dir,
+                allow_create_dir_lazily,
+                &stem,
+                &ext,
+                bytes,
+                encoding,
+                line_ending,
+            )
+        }
+        ExplicitConflictResolution::ReplaceVerified { expected_identity } => {
+            // 替换前再次核对目标文件未被修改、替换、移除或变为不可读
+            let current_identity = match read_file_identity(&target_path) {
+                Ok(id) => id,
+                Err(_) => {
+                    return Err(FsError::TargetChangedDuringConfirmation {
+                        path: target_str,
+                        current_identity: None,
+                    });
+                }
+            };
+
+            let same_content = current_identity.blake3_hash == expected_identity.blake3_hash
+                && current_identity.byte_len == expected_identity.byte_len;
+            let same_inode = match (
+                current_identity.unix_dev,
+                expected_identity.unix_dev,
+                current_identity.unix_ino,
+                expected_identity.unix_ino,
+            ) {
+                (Some(d1), Some(d2), Some(i1), Some(i2)) => d1 == d2 && i1 == i2,
+                _ => true,
+            };
+
+            if !same_content || !same_inode {
+                return Err(FsError::TargetChangedDuringConfirmation {
+                    path: target_str,
+                    current_identity: Some(Box::new(current_identity)),
+                });
+            }
+
+            atomic_replace_existing(
+                &target_path,
+                bytes,
+                encoding,
+                line_ending,
+                Some(&expected_identity),
+                false,
+            )
+        }
+    }
+}
+
+/// 按用户手输文件名创建或覆写（兼容既有调用点；新版保存面板请统一调用 `save_to_explicit_target`）。
 pub fn create_exclusive_explicit(
     dir: &Path,
     allow_create_dir_lazily: bool,
@@ -124,32 +234,18 @@ pub fn create_exclusive_explicit(
     let valid_name = validate_explicit_filename(raw_filename)?;
     let target_path = dir.join(&valid_name);
 
+    if is_blocked_office_filename(&valid_name) {
+        return Err(FsError::UnsupportedOfficeTarget {
+            path: target_path.to_string_lossy().into_owned(),
+        });
+    }
+
     if overwrite && target_path.exists() {
         return atomic_replace_existing(&target_path, bytes, encoding, line_ending, None, true);
     }
 
-    let mut file = open_exclusive_new(&target_path)
-        .map_err(|e| FsError::from_io(target_path.to_string_lossy().into_owned(), e))?;
-    if let Err(err) = file.write_all(bytes).and_then(|_| file.sync_all()) {
-        drop(file);
-        let _ = fs::remove_file(&target_path);
-        return Err(FsError::from_io(
-            target_path.to_string_lossy().into_owned(),
-            err,
-        ));
-    }
-    drop(file);
-    sync_parent_dir(dir);
-
-    let meta = fs::metadata(&target_path)
-        .map_err(|e| FsError::from_io(target_path.to_string_lossy().into_owned(), e))?;
-    let identity = compute_identity_from_bytes(&target_path, &meta, bytes);
-    Ok(SaveOutcome {
-        path: target_path.to_string_lossy().into_owned(),
-        identity,
-        encoding,
-        line_ending,
-    })
+    write_exclusive_file(dir, &target_path, bytes, encoding, line_ending)
+        .map_err(|e| FsError::from_io(target_path.to_string_lossy().into_owned(), e))
 }
 
 /// 原位原子保存：同目录临时文件写入 + 权限保留 + fsync + 原子替换；失败时原文件保持完好。
@@ -341,6 +437,99 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.code(), crate::FsErrorCode::DirectoryUnavailable);
         assert!(!missing.exists());
+    }
+
+    #[test]
+    fn explicit_target_conflict_keep_both_and_verified_replace_guard() {
+        let temp = TempDir::new().unwrap();
+        let first = save_to_explicit_target(
+            temp.path(),
+            false,
+            "月度汇总.sql",
+            b"SELECT 1;",
+            EncodingSpec::Utf8,
+            LineEnding::Lf,
+            ExplicitConflictResolution::FailIfExists,
+        )
+        .unwrap();
+        assert!(first.path.ends_with("月度汇总.sql"));
+
+        // 1. 重名先返回现有身份指纹和顺延名
+        let err = save_to_explicit_target(
+            temp.path(),
+            false,
+            "月度汇总.sql",
+            b"SELECT 2;",
+            EncodingSpec::Utf8,
+            LineEnding::Lf,
+            ExplicitConflictResolution::FailIfExists,
+        )
+        .unwrap_err();
+        let existing_id = match err {
+            FsError::AlreadyExistsWithIdentity {
+                existing_identity,
+                suggested_copy_name,
+                ..
+            } => {
+                assert_eq!(suggested_copy_name, "月度汇总 (2).sql");
+                *existing_identity.unwrap()
+            }
+            other => panic!("unexpected err: {other:?}"),
+        };
+
+        // 2. 选择保留两份生成顺延文件，原文件不动
+        let copy = save_to_explicit_target(
+            temp.path(),
+            false,
+            "月度汇总.sql",
+            b"SELECT 2;",
+            EncodingSpec::Utf8,
+            LineEnding::Lf,
+            ExplicitConflictResolution::KeepBoth,
+        )
+        .unwrap();
+        assert!(copy.path.ends_with("月度汇总 (2).sql"));
+        assert_eq!(fs::read_to_string(&first.path).unwrap(), "SELECT 1;");
+
+        // 3. 替换确认期间外部再次修改了原文件 → 必须阻断并保持外部版本完整
+        fs::write(&first.path, b"SELECT 999; -- external edit").unwrap();
+        let stale_err = save_to_explicit_target(
+            temp.path(),
+            false,
+            "月度汇总.sql",
+            b"SELECT 3;",
+            EncodingSpec::Utf8,
+            LineEnding::Lf,
+            ExplicitConflictResolution::ReplaceVerified {
+                expected_identity: existing_id,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            stale_err.code(),
+            crate::FsErrorCode::TargetChangedDuringConfirmation
+        );
+        assert_eq!(
+            fs::read_to_string(&first.path).unwrap(),
+            "SELECT 999; -- external edit"
+        );
+    }
+
+    #[test]
+    fn rejects_saving_plain_text_as_office_docx_or_pdf() {
+        let temp = TempDir::new().unwrap();
+        let err = save_to_explicit_target(
+            temp.path(),
+            false,
+            "伪装文档.docx",
+            b"plain text",
+            EncodingSpec::Utf8,
+            LineEnding::Lf,
+            ExplicitConflictResolution::FailIfExists,
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), crate::FsErrorCode::UnsupportedOfficeTarget);
+        assert!(!temp.path().join("伪装文档.docx").exists());
     }
 
     #[test]

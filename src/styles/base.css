@@ -100,9 +100,14 @@ select:focus {
   color: var(--text-primary);
 }
 
+.icon-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
 .icon-btn.active {
   background: var(--bg-hover);
-  color: var(--accent);
+  color: var(--text-primary);
 }
 
 .btn-quiet {

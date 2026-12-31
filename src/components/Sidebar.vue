@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import TreeItem from './TreeItem.vue'
 import { useWorkspaceStore } from '../stores/workspace'
 import { useDocumentsStore, basenameOf, dirnameOf } from '../stores/documents'
 import { useSettingsStore } from '../stores/settings'
-import { useUiStore } from '../stores/ui'
+import { useUiStore, type SidebarTab } from '../stores/ui'
 import { ipc, parseIpcError } from '../ipc/bridge'
 import { revealLineInFocusedEditor } from '../editor/monaco-adapter'
-import type { TreeEntry } from '../types/models'
+import { getShortTypeBadge } from '../editor/formats'
+import type { DraftSummary, TreeEntry } from '../types/models'
 
 const workspace = useWorkspaceStore()
 const docsStore = useDocumentsStore()
@@ -19,6 +20,97 @@ const searchInputRef = ref<HTMLInputElement | null>(null)
 const showReplaceBox = ref(false)
 const showHistoryDrawer = ref(false)
 const selectedReplaceFiles = ref<Record<string, boolean>>({})
+const sectionMenuOpen = ref(false)
+const draftMoreMenu = ref<{ x: number; y: number; draft: DraftSummary } | null>(null)
+
+// 侧栏可拖拽调宽（200–340px）
+const sidebarWidth = ref(settingsStore.settings.sidebarWidth || 224)
+const resizing = ref(false)
+
+watch(
+  () => settingsStore.settings.sidebarWidth,
+  (w) => {
+    if (w && !resizing.value) {
+      sidebarWidth.value = Math.min(340, Math.max(200, w))
+    }
+  },
+)
+
+const SECTION_ITEMS: Array<{ id: SidebarTab; label: string }> = [
+  { id: 'drafts', label: '草稿' },
+  { id: 'files', label: '项目' },
+  { id: 'search', label: '搜索' },
+  { id: 'recent', label: '最近' },
+]
+
+const currentSectionLabel = computed(
+  () => SECTION_ITEMS.find((s) => s.id === uiStore.sidebarTab)?.label ?? '项目',
+)
+
+function selectSection(tab: SidebarTab): void {
+  uiStore.sidebarTab = tab
+  sectionMenuOpen.value = false
+}
+
+function startResize(ev: MouseEvent): void {
+  ev.preventDefault()
+  resizing.value = true
+  const startX = ev.clientX
+  const startW = sidebarWidth.value
+
+  const onMove = (moveEv: MouseEvent) => {
+    const next = Math.min(340, Math.max(200, startW + (moveEv.clientX - startX)))
+    sidebarWidth.value = next
+  }
+  const onUp = () => {
+    resizing.value = false
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp)
+    void settingsStore.updateSettings((d) => {
+      d.sidebarWidth = sidebarWidth.value
+    })
+  }
+
+  window.addEventListener('mousemove', onMove)
+  window.addEventListener('mouseup', onUp)
+}
+
+onBeforeUnmount(() => {
+  resizing.value = false
+})
+
+function openDraftMoreMenu(ev: MouseEvent, draft: DraftSummary): void {
+  ev.stopPropagation()
+  treeContext.value = null
+  sectionMenuOpen.value = false
+  const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect()
+  draftMoreMenu.value = {
+    x: Math.min(rect.right - 132, window.innerWidth - 150),
+    y: Math.min(rect.bottom + 4, window.innerHeight - 90),
+    draft,
+  }
+}
+
+async function confirmDiscardDraft(draft: DraftSummary): Promise<void> {
+  draftMoreMenu.value = null
+  const ok = window.confirm(`确定要删除草稿“${draft.title}”吗？删除后将无法恢复。`)
+  if (!ok) return
+  await docsStore.discardSavedDraft(draft.docId)
+  docsStore.showToast(`已删除草稿「${draft.title}」`)
+}
+
+function formatRelativeTime(ms: number): string {
+  const d = new Date(ms)
+  const now = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const yesterdayStart = todayStart - 86_400_000
+  if (ms >= todayStart) return `今天 ${hm}`
+  if (ms >= yesterdayStart) return `昨天 ${hm}`
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`
+}
 
 const treeContext = ref<{ x: number; y: number; entry: TreeEntry; isRoot?: boolean } | null>(null)
 const inlineAction = ref<{
@@ -212,38 +304,69 @@ function formatTime(ms: number): string {
 </script>
 
 <template>
-  <aside class="sidebar" @click="treeContext = null">
-    <div class="sidebar-tabs" role="tablist">
-      <button
-        class="sidebar-tab"
-        :class="{ active: uiStore.sidebarTab === 'files' }"
-        @click="uiStore.sidebarTab = 'files'"
-      >
-        项目
-      </button>
-      <button
-        class="sidebar-tab"
-        :class="{ active: uiStore.sidebarTab === 'search' }"
-        @click="uiStore.sidebarTab = 'search'"
-      >
-        搜索
-      </button>
-      <button
-        class="sidebar-tab"
-        :class="{ active: uiStore.sidebarTab === 'recent' }"
-        @click="uiStore.sidebarTab = 'recent'"
-      >
-        最近
-      </button>
-      <button
-        class="sidebar-tab"
-        :class="{ active: uiStore.sidebarTab === 'drafts' }"
-        @click="uiStore.sidebarTab = 'drafts'"
-      >
-        草稿<span v-if="docsStore.savedDraftSummaries.length" class="draft-count">{{
-          docsStore.savedDraftSummaries.length
-        }}</span>
-      </button>
+  <aside
+    class="sidebar"
+    :style="{ width: sidebarWidth + 'px' }"
+    @click="treeContext = null; sectionMenuOpen = false; draftMoreMenu = null"
+  >
+    <!-- 顶部栏目标题下拉选择器（替代原先四个等宽文字按钮） -->
+    <div class="sidebar-header">
+      <div class="section-picker-anchor" @click.stop>
+        <button
+          class="section-picker-btn"
+          :aria-expanded="sectionMenuOpen"
+          @click="sectionMenuOpen = !sectionMenuOpen"
+        >
+          <span class="section-title">{{ currentSectionLabel }}</span>
+          <span
+            v-if="uiStore.sidebarTab === 'drafts' && docsStore.savedDraftSummaries.length"
+            class="section-count"
+          >
+            {{ docsStore.savedDraftSummaries.length }}
+          </span>
+          <Icon name="chevron-down" :size="12" class="section-chev" />
+        </button>
+
+        <div v-if="sectionMenuOpen" class="section-dropdown">
+          <button
+            v-for="item in SECTION_ITEMS"
+            :key="item.id"
+            class="section-option"
+            :class="{ active: uiStore.sidebarTab === item.id }"
+            @click="selectSection(item.id)"
+          >
+            <span>{{ item.label }}</span>
+            <span
+              v-if="item.id === 'drafts' && docsStore.savedDraftSummaries.length"
+              class="opt-count"
+            >
+              {{ docsStore.savedDraftSummaries.length }}
+            </span>
+            <Icon v-if="uiStore.sidebarTab === item.id" name="check" :size="12" class="opt-check" />
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-header-tools">
+        <button
+          v-if="uiStore.sidebarTab === 'files'"
+          class="mini-tool"
+          title="打开项目文件夹…"
+          aria-label="打开项目文件夹"
+          @click.stop="openFolderDialog"
+        >
+          <Icon name="folder-plus" :size="14" />
+        </button>
+        <button
+          v-if="uiStore.sidebarTab === 'drafts'"
+          class="mini-tool"
+          title="新建文档"
+          aria-label="新建文档"
+          @click.stop="docsStore.createBlankDocument({ activate: true })"
+        >
+          <Icon name="plus" :size="14" />
+        </button>
+      </div>
     </div>
 
     <!-- 内联新建/重命名输入框 -->
@@ -539,25 +662,30 @@ function formatTime(ms: number): string {
       </div>
     </div>
 
-    <!-- 4. 未保存草稿 -->
+    <!-- 4. 未保存草稿（每条最多两行：主行单行标题，副行相对时间+格式短标；预览悬停查看，删除收进更多菜单） -->
     <div v-else class="sidebar-body list-panel">
       <template v-if="docsStore.savedDraftSummaries.length">
         <div
           v-for="draft in docsStore.savedDraftSummaries"
           :key="draft.docId"
-          class="draft-card"
+          class="draft-row"
+          :class="{ active: docsStore.activeDocId === draft.docId }"
+          :title="draft.preview ? `${draft.title}\n${draft.preview}` : draft.title"
         >
           <button class="draft-open" @click="docsStore.restoreDraftById(draft.docId)">
-            <div class="draft-title">{{ draft.title }}</div>
-            <div class="draft-preview">{{ draft.preview || '（空白草稿）' }}</div>
-            <div class="draft-meta">{{ formatTime(draft.updatedAtMs) }} · {{ draft.charCount }} 字</div>
+            <div class="draft-title">{{ draft.title || '未命名' }}</div>
+            <div class="draft-meta-line">
+              <span class="draft-time">{{ formatRelativeTime(draft.updatedAtMs) }}</span>
+              <span class="draft-type">{{ getShortTypeBadge(draft.title, draft.languageId) }}</span>
+            </div>
           </button>
           <button
-            class="draft-del"
-            title="彻底放弃该草稿"
-            @click="docsStore.discardSavedDraft(draft.docId)"
+            class="draft-more"
+            title="草稿更多操作"
+            aria-label="草稿更多操作"
+            @click="openDraftMoreMenu($event, draft)"
           >
-            <Icon name="close" :size="12" />
+            <Icon name="ellipsis" :size="14" />
           </button>
         </div>
       </template>
@@ -565,6 +693,33 @@ function formatTime(ms: number): string {
         <p class="empty-hint">暂无保留中的草稿</p>
       </div>
     </div>
+
+    <!-- 草稿更多菜单 -->
+    <div
+      v-if="draftMoreMenu"
+      class="tree-context-menu draft-context-menu"
+      :style="{ left: draftMoreMenu.x + 'px', top: draftMoreMenu.y + 'px' }"
+      @click.stop
+    >
+      <button
+        class="menu-row"
+        @click="docsStore.restoreDraftById(draftMoreMenu.draft.docId); draftMoreMenu = null"
+      >
+        打开草稿
+      </button>
+      <div class="menu-divider" />
+      <button class="menu-row danger" @click="confirmDiscardDraft(draftMoreMenu.draft)">
+        删除草稿…
+      </button>
+    </div>
+
+    <!-- 右侧拖拽调宽热区 -->
+    <div
+      class="sidebar-resizer"
+      :class="{ dragging: resizing }"
+      title="拖动调整侧栏宽度"
+      @mousedown="startResize"
+    />
 
     <!-- 树节点右键菜单 -->
     <div
@@ -610,6 +765,8 @@ function formatTime(ms: number): string {
 <style scoped>
 .sidebar {
   width: var(--sidebar-width);
+  min-width: 200px;
+  max-width: 340px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -620,39 +777,111 @@ function formatTime(ms: number): string {
   position: relative;
 }
 
-.sidebar-tabs {
+.sidebar-header {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 8px 8px 6px;
+  justify-content: space-between;
+  height: 36px;
+  padding: 0 8px 0 10px;
   border-bottom: 1px solid var(--border-hairline);
+  flex-shrink: 0;
 }
 
-.sidebar-tab {
-  flex: 1;
-  height: 24px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-secondary);
+.section-picker-anchor {
+  position: relative;
+}
+
+.section-picker-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-}
-
-.sidebar-tab:hover,
-.sidebar-tab.active {
-  background: var(--bg-hover);
+  gap: 6px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--text-primary);
 }
 
-.draft-count {
-  font-size: 10px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--accent-soft);
+.section-picker-btn:hover {
+  background: var(--bg-hover);
+}
+
+.section-count {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.section-chev {
+  color: var(--text-muted);
+}
+
+.section-dropdown {
+  position: absolute;
+  top: 30px;
+  left: 0;
+  min-width: 150px;
+  padding: 4px;
+  border-radius: 9px;
+  background: var(--bg-popover);
+  border: 1px solid var(--border-popover);
+  box-shadow: var(--shadow-popover);
+  backdrop-filter: blur(18px);
+  z-index: 210;
+}
+
+.section-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.section-option:hover {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+
+.section-option:hover .opt-count,
+.section-option:hover .opt-check {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.opt-count {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.opt-check {
+  margin-left: auto;
   color: var(--accent);
+}
+
+.sidebar-header-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 4px;
+  cursor: col-resize;
+  z-index: 30;
+}
+
+.sidebar-resizer:hover,
+.sidebar-resizer.dragging {
+  background: var(--accent-soft);
 }
 
 .sidebar-body {
@@ -995,14 +1224,23 @@ function formatTime(ms: number): string {
   white-space: nowrap;
 }
 
-.draft-card {
+.draft-row {
+  position: relative;
   display: flex;
-  align-items: flex-start;
-  margin: 4px 8px;
-  padding: 7px 8px;
-  border-radius: 8px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-hairline);
+  align-items: center;
+  gap: 6px;
+  margin: 1px 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  transition: background-color 0.1s ease;
+}
+
+.draft-row:hover {
+  background: var(--bg-hover);
+}
+
+.draft-row.active {
+  background: var(--bg-selected-neutral);
 }
 
 .draft-open {
@@ -1015,24 +1253,39 @@ function formatTime(ms: number): string {
   font-size: 12.5px;
   font-weight: 500;
   color: var(--text-primary);
-}
-
-.draft-preview {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.draft-meta {
-  font-size: 10.5px;
+.draft-meta-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 11px;
   color: var(--text-muted);
-  margin-top: 3px;
 }
 
-.draft-del {
+.draft-time {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.draft-type {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.draft-more {
+  position: absolute;
+  top: 5px;
+  right: 6px;
   width: 22px;
   height: 22px;
   display: inline-flex;
@@ -1040,11 +1293,25 @@ function formatTime(ms: number): string {
   justify-content: center;
   border-radius: 5px;
   color: var(--text-muted);
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease, background-color 0.12s ease;
 }
 
-.draft-del:hover {
-  background: var(--danger-soft);
-  color: var(--danger);
+.draft-row:hover .draft-more,
+.draft-more:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.draft-more:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.draft-context-menu {
+  min-width: 132px;
 }
 
 .tree-context-menu {

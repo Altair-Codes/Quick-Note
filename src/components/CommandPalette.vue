@@ -353,6 +353,10 @@ function onKeydown(ev: KeyboardEvent): void {
         />
       </div>
 
+      <div v-if="uiStore.paletteMode === 'language'" class="palette-mode-hint">
+        仅切换当前编辑器语法高亮，不修改磁盘文件后缀；更改文件类型请使用「另存为其他格式…」。
+      </div>
+
       <div v-if="uiStore.paletteMode !== 'goto_line'" class="palette-list">
         <button
           v-for="(row, idx) in rows"
@@ -420,6 +424,14 @@ function onKeydown(ev: KeyboardEvent): void {
 
 .palette-input:focus {
   box-shadow: none;
+}
+
+.palette-mode-hint {
+  padding: 6px 14px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  background: var(--bg-statusbar);
+  border-bottom: 1px solid var(--border-hairline);
 }
 
 .palette-list {

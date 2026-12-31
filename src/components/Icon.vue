@@ -9,6 +9,7 @@ defineProps<{
     | 'search'
     | 'split'
     | 'more'
+    | 'ellipsis'
     | 'plus'
     | 'close'
     | 'chevron-down'
@@ -81,6 +82,12 @@ defineProps<{
       <circle cx="6.2" cy="9" r="0.65" fill="currentColor" />
       <circle cx="9" cy="9" r="0.65" fill="currentColor" />
       <circle cx="11.8" cy="9" r="0.65" fill="currentColor" />
+    </template>
+
+    <template v-else-if="name === 'ellipsis'">
+      <circle cx="4.8" cy="9" r="0.95" fill="currentColor" stroke="none" />
+      <circle cx="9" cy="9" r="0.95" fill="currentColor" stroke="none" />
+      <circle cx="13.2" cy="9" r="0.95" fill="currentColor" stroke="none" />
     </template>
 
     <template v-else-if="name === 'plus'">

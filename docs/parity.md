@@ -61,7 +61,7 @@
 | P1 | `prompt_open` | Mac默认键位、主菜单 | — | Mac: `super+o`<br/>Win: — | 文件 → 打开 / ⌘O / Ctrl+O | 行为等价 | 已完成实现；验收覆盖：A01, A04 |
 | P1 | `prompt_open_file` | Win默认键位、主菜单、标签右键 | — | Mac: —<br/>Win: `ctrl+o` | 文件 → 打开 / ⌘O / Ctrl+O | 行为等价 | 已完成实现；验收覆盖：A01, A04 |
 | P1 | `prompt_open_folder` | 主菜单 | — | Mac: —<br/>Win: — | 文件 → 打开文件夹 | 行为等价 | 已完成实现；验收覆盖：项目侧栏验收 |
-| P1 | `prompt_save_as` | Mac默认键位、Win默认键位、主菜单 | — | Mac: `super+shift+s`<br/>Win: `ctrl+shift+s` | 文件 → 另存为 / ⌘⇧S / Ctrl+Shift+S | 行为等价 | 已完成实现；验收覆盖：A04 |
+| P1 | `prompt_save_as` | Mac默认键位、Win默认键位、主菜单 | — | Mac: `super+shift+s`<br/>Win: `ctrl+shift+s` | 文件 → 另存为 / ⌘⇧S / Ctrl+Shift+S / 底栏格式菜单「另存为其他格式…」 | 行为等价 | 已升级统一保存面板（名称/位置/可搜索格式/编码换行），支持安全改存新格式保留原文件与独立「保存副本」；验收覆盖：A04, S04, S05, S09 |
 | P1 | `redo` | Mac默认键位、Win默认键位 | — | Mac: `super+shift+z`<br/>Win: `ctrl+shift+z` | 编辑 → 重做 / ⌘⇧Z / Ctrl+Y | 行为等价 | 已完成实现；验收覆盖：A08 |
 | P1 | `redo_or_repeat` | Mac默认键位、Win默认键位、主菜单 | — | Mac: `super+y`<br/>Win: `ctrl+y` | 编辑 → 重做 / ⌘⇧Z / Ctrl+Y | 行为等价 | 已完成实现；验收覆盖：A08 |
 | P1 | `rename_path` | 侧栏右键 | `{"paths":[]}` | Mac: —<br/>Win: — | 标签双击/侧栏右键 → 重命名 | 行为等价 | 已完成实现；验收覆盖：安全重命名 |
@@ -72,8 +72,8 @@
 | P1 | `reset_font_size` | 主菜单 | — | Mac: —<br/>Win: — | 视图 → 重置字号 / ⌘0 / Ctrl+0 | 行为等价 | 已完成实现；验收覆盖：外观实时同步 |
 | P1 | `revert` | 主菜单、命令面板 | — | Mac: —<br/>Win: — | 文件 → 恢复为磁盘版本 | 行为等价 | 已完成实现；验收覆盖：A06 |
 | P1 | `run_macro_file` | Mac默认键位、Win默认键位、主菜单 | `{"file":"res://Packages/Default/Delete Line.sublime-macro"}；{"file":"res://Packages/Default/Add Line Before.sublime-macro"}`（ctx: `eol_selector、following_text、overlay_has_focus`） | Mac: `super+keypad_enter` / `super+shift+keypad_enter`<br/>Win: `ctrl+keypad_enter` / `ctrl+shift+keypad_enter` | 编辑 → 删除行/行编辑快捷动作 | 部分支持 | 已完成实现；验收覆盖：常用行操作等价映射 |
-| P1 | `save` | Mac默认键位、Win默认键位、主菜单 | `{"async":true}；{"async":true,"encoding":"utf-8"}` | Mac: `super+s`<br/>Win: `ctrl+s` | 文件 → 保存 / ⌘S / Ctrl+S | 行为等价 | 已完成实现；验收覆盖：A02, A03, A04, A05, A09 |
-| P1 | `save_all` | Mac默认键位、主菜单、命令面板 | — | Mac: `super+alt+s`<br/>Win: — | 文件 → 全部保存 / ⌘⌥S | 行为等价 | 已完成实现；验收覆盖：多标签并发保存 |
+| P1 | `save` | Mac默认键位、Win默认键位、主菜单 | `{"async":true}；{"async":true,"encoding":"utf-8"}` | Mac: `super+s`<br/>Win: `ctrl+s` | 文件 → 保存 / ⌘S / Ctrl+S | 行为等价 | 新稿首次弹出统一保存与格式面板（支持 SQL/XML/MD/JSON/CSV 及主流文本格式、别名与复合后缀、身份核对替换），已绑定文件默认原地写回且支持开启「每次手动保存都显示格式」；验收覆盖：A02–A05, A09, S01–S09, S12–S14 |
+| P1 | `save_all` | Mac默认键位、主菜单、命令面板 | — | Mac: `super+alt+s`<br/>Win: — | 文件 → 全部保存 / ⌘⌥S | 行为等价 | 按顺序逐篇保存并在未绑定新稿处逐个弹窗确认；取消或失败立即中止并准确报告已保存与剩余数量；验收覆盖：S10 |
 | P1 | `select_all` | Mac默认键位、Win默认键位、主菜单、命令面板、编辑区右键 | — | Mac: `super+a`<br/>Win: `ctrl+a` | 选择 → 全选 / ⌘A / Ctrl+A | 行为等价 | 已完成实现；验收覆盖：A08 |
 | P1 | `select_by_index` | Mac默认键位、Win默认键位、主菜单 | `{"index":0}；{"index":1}` | Mac: `super+1` / `super+2`<br/>Win: `alt+1` / `alt+2` | ⌘1–⌘9 / Alt+1–9 切换标签 | 行为等价 | 已完成实现；验收覆盖：多标签导航 |
 | P1 | `select_lines` | Mac默认键位、Win默认键位、主菜单、命令面板 | `{"forward":false}；{"forward":true}` | Mac: `ctrl+shift+up` / `ctrl+shift+down`<br/>Win: `ctrl+alt+up` / `ctrl+alt+down` | 选择 → 向上/下添加光标 / ⌃⇧↑↓ | 行为等价 | 已完成实现；验收覆盖：A08 |

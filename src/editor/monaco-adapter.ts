@@ -103,6 +103,31 @@ export function focusActiveEditor(): void {
   getFocusedEditor()?.focus()
 }
 
+export interface FocusedEditorViewSnapshot {
+  pane: PaneSlot
+  viewState: monaco.editor.ICodeEditorViewState | null
+}
+
+export function captureFocusedEditorViewSnapshot(): FocusedEditorViewSnapshot | null {
+  const ed = getFocusedEditor()
+  if (!ed) return null
+  return {
+    pane: focusedPane,
+    viewState: ed.saveViewState(),
+  }
+}
+
+export function restoreFocusedEditorViewSnapshot(
+  snapshot: FocusedEditorViewSnapshot | null,
+): void {
+  const ed = (snapshot ? activeEditorRefs.get(snapshot.pane) : null) ?? getFocusedEditor()
+  if (!ed) return
+  if (snapshot?.viewState) {
+    ed.restoreViewState(snapshot.viewState)
+  }
+  ed.focus()
+}
+
 export function focusPaneBySlot(pane: PaneSlot): void {
   const ed = activeEditorRefs.get(pane)
   if (ed) {

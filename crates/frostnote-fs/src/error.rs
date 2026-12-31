@@ -2,14 +2,19 @@ use frostnote_core::CoreError;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::identity::FileIdentity;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FsErrorCode {
     DirectoryUnavailable,
     PermissionDenied,
     AlreadyExists,
+    TargetChangedDuringConfirmation,
     ExternalConflict,
     EncodingUnrepresentable,
+    UnsupportedOfficeTarget,
+    UnsupportedFileFormat,
     DiskFull,
     InvalidPath,
     IoError,
@@ -27,11 +32,34 @@ pub enum FsError {
     #[error("目标位置已存在同名文件：{path}")]
     AlreadyExists { path: String },
 
+    #[error("目标位置已存在同名文件：{path}")]
+    AlreadyExistsWithIdentity {
+        path: String,
+        existing_identity: Option<Box<FileIdentity>>,
+        suggested_copy_name: String,
+    },
+
+    #[error("确认替换期间目标文件已发生变化或不可读取，请重新确认：{path}")]
+    TargetChangedDuringConfirmation {
+        path: String,
+        current_identity: Option<Box<FileIdentity>>,
+    },
+
     #[error("磁盘文件已被其他程序修改：{path}")]
     ExternalConflict {
         path: String,
         disk_text: String,
         disk_hash: String,
+    },
+
+    #[error("暂不支持通过更改扩展名冒充转换办公文档格式：{path}")]
+    UnsupportedOfficeTarget { path: String },
+
+    #[error("{reason}")]
+    UnsupportedFileFormat {
+        path: String,
+        kind: String,
+        reason: String,
     },
 
     #[error("磁盘空间不足，无法写入：{path}")]
@@ -56,8 +84,15 @@ impl FsError {
         match self {
             Self::DirectoryUnavailable { .. } => FsErrorCode::DirectoryUnavailable,
             Self::PermissionDenied { .. } => FsErrorCode::PermissionDenied,
-            Self::AlreadyExists { .. } => FsErrorCode::AlreadyExists,
+            Self::AlreadyExists { .. } | Self::AlreadyExistsWithIdentity { .. } => {
+                FsErrorCode::AlreadyExists
+            }
+            Self::TargetChangedDuringConfirmation { .. } => {
+                FsErrorCode::TargetChangedDuringConfirmation
+            }
             Self::ExternalConflict { .. } => FsErrorCode::ExternalConflict,
+            Self::UnsupportedOfficeTarget { .. } => FsErrorCode::UnsupportedOfficeTarget,
+            Self::UnsupportedFileFormat { .. } => FsErrorCode::UnsupportedFileFormat,
             Self::DiskFull { .. } => FsErrorCode::DiskFull,
             Self::NotFound { .. } => FsErrorCode::NotFound,
             Self::Core(CoreError::UnrepresentableEncoding { .. }) => {

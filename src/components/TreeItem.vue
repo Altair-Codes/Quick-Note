@@ -64,9 +64,9 @@ async function onClick(): Promise<void> {
       </span>
       <Icon v-else name="file" :size="13" class="tree-file-icon" />
 
-      <span class="tree-name">{{ entry.name }}</span>
+      <span class="tree-name tabular-nums">{{ entry.name }}</span>
 
-      <span v-if="gitStatus" class="git-badge" :class="'git-' + gitStatus">{{ gitStatus }}</span>
+      <span v-if="gitStatus" class="git-badge tabular-nums" :class="'git-' + gitStatus">{{ gitStatus }}</span>
     </button>
 
     <div v-if="entry.isDir && isExpanded">
@@ -89,20 +89,36 @@ async function onClick(): Promise<void> {
   width: calc(100% - 12px);
   margin: 1px 6px;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-item, 8px);
   font-size: 12.5px;
   color: var(--text-primary);
   text-align: left;
-  transition: background-color 0.1s ease;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease,
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .tree-row:hover {
   background: var(--bg-hover);
 }
 
+.tree-row:active {
+  transform: scale(0.985);
+}
+
 .tree-row.selected {
   background: var(--bg-tree-selected);
   font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-row {
+    transition: none;
+  }
+  .tree-row:active {
+    transform: none;
+  }
 }
 
 .tree-chevron {

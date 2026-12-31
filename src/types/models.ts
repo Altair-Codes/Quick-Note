@@ -70,6 +70,7 @@ export type StartupBehavior = 'restore_session' | 'new_blank_document'
 
 export type ThemePreference = 'system' | 'light' | 'dark'
 export type ThemeOverride = 'inherit' | 'light' | 'dark'
+export type ThemePresetId = 'classic' | 'paper-basalt' | 'moss-pine' | 'glacier-tide'
 export type FavoriteSource = 'quick_extensions' | 'local'
 
 export type LayoutMode = 'single' | 'cols-2' | 'rows-2' | 'grid-2x2'
@@ -85,6 +86,7 @@ export interface LanguageViewOverride {
 
 export interface AppearanceSettings {
   globalTheme: ThemePreference
+  themePreset: ThemePresetId
   plainTextTheme: ThemeOverride
   codeTheme: ThemeOverride
   plainTextFontSize: number

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import Icon from './Icon.vue'
 import FolderPopover from './FolderPopover.vue'
 import { useDocumentsStore, basenameOf, dirnameOf } from '../stores/documents'
@@ -16,6 +16,19 @@ const settingsStore = useSettingsStore()
 const uiStore = useUiStore()
 
 const doc = computed(() => docsStore.activeDoc)
+
+type PlainMetricMode = 'words' | 'chars' | 'reading'
+const plainMetricMode = ref<PlainMetricMode>('words')
+
+function cyclePlainMetric(): void {
+  if (plainMetricMode.value === 'words') {
+    plainMetricMode.value = 'chars'
+  } else if (plainMetricMode.value === 'chars') {
+    plainMetricMode.value = 'reading'
+  } else {
+    plainMetricMode.value = 'words'
+  }
+}
 
 const ENCODING_OPTIONS: { value: EncodingSpec; label: string }[] = [
   { value: 'utf8', label: 'UTF-8' },
@@ -49,6 +62,28 @@ const encodingLabel = computed(() => {
 const lineEndingLabel = computed(() => (doc.value?.lineEnding === 'crlf' ? 'CRLF' : 'LF'))
 
 const isPlain = computed(() => (doc.value ? isPlainTextLanguage(doc.value.languageId) : true))
+
+const plainMetricText = computed(() => {
+  const d = doc.value
+  if (!d) return ''
+  if (d.selectedCharCount > 0) {
+    return `已选 ${d.selectedCharCount} / 共 ${d.wordCount} 字`
+  }
+  if (plainMetricMode.value === 'chars') {
+    return `${d.charCount} 字符`
+  }
+  if (plainMetricMode.value === 'reading') {
+    return `约 ${Math.max(1, Math.ceil(d.wordCount / 350))} 分钟阅读`
+  }
+  return `${d.wordCount} 字`
+})
+
+const plainMetricTitle = computed(() => {
+  const d = doc.value
+  if (!d) return ''
+  const minutes = Math.max(1, Math.ceil(d.wordCount / 350))
+  return `字数：${d.wordCount} · 字符：${d.charCount} · 约 ${minutes} 分钟阅读（点击切换统计口径）`
+})
 
 /**
  * 严格根据实际落盘版本与草稿回执展示保存状态，绝不产生虚假“草稿已保留”。
@@ -132,10 +167,23 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
 
 <template>
   <footer class="statusbar">
-    <FolderPopover v-if="uiStore.folderPopoverOpen" />
+    <Transition name="glass-pop-up">
+      <FolderPopover v-if="uiStore.folderPopoverOpen" />
+    </Transition>
 
-    <!-- 左侧：位置与实盘状态 -->
+    <!-- 左侧：设置入口、位置与实盘状态 -->
     <div class="status-left">
+      <button
+        class="status-btn status-settings-btn"
+        :title="settingsStore.isMac ? '快捷笔记设置 (⌘,)' : '快捷笔记设置 (Ctrl+,)'"
+        aria-label="快捷笔记设置"
+        @click.stop="executeCommand('app.settings')"
+      >
+        <Icon name="settings" :size="13.5" class="settings-gear-icon" />
+      </button>
+
+      <span class="status-divider" aria-hidden="true" />
+
       <button
         v-if="workspace.gitBranch"
         class="status-btn git-chip hide-narrow"
@@ -171,28 +219,29 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
       </span>
     </div>
 
-    <!-- 右侧：纯文本选区字数 / 代码行列 / 语言格式菜单 / 编码与换行 -->
+    <!-- 右侧：纯文本实时统计 / 代码行列 / 语言格式菜单 / 编码与换行 -->
     <div v-if="doc" class="status-right">
       <button
         v-if="doc.bookmarks.length > 0"
-        class="status-btn hide-narrow"
+        class="status-btn tabular-nums hide-narrow"
         title="点击跳转到下一个书签 (F2)"
         @click.stop="executeCommand('nav.nextBookmark')"
       >
         书签 {{ doc.bookmarks.length }}
       </button>
 
-      <span
-        v-if="isPlain && doc.selectedCharCount > 0"
-        class="status-metric hide-narrow"
-        title="当前选中字符数"
+      <button
+        v-if="isPlain"
+        class="status-btn status-metric tabular-nums hide-narrow"
+        :title="plainMetricTitle"
+        @click.stop="cyclePlainMetric"
       >
-        已选 {{ doc.selectedCharCount }} 字
-      </span>
+        {{ plainMetricText }}
+      </button>
 
       <button
-        v-else-if="!isPlain"
-        class="status-btn hide-narrow"
+        v-else
+        class="status-btn tabular-nums hide-narrow"
         title="点击跳转到指定行 (Ctrl+G)"
         @click.stop="uiStore.openPalette('goto_line')"
       >
@@ -212,15 +261,17 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
           <Icon name="chevron-down" :size="10" class="chev-muted" />
         </button>
 
-        <div v-if="uiStore.languageMenuOpen" class="status-popover lang-popover" @click.stop>
-          <button class="enc-row" @click="openLanguagePicker">
-            <span>切换语法高亮…</span>
-          </button>
-          <button class="enc-row" @click="triggerSaveAsOtherFormat">
-            <span>另存为其他格式…</span>
-          </button>
-          <div class="popover-footnote">切换语法不更改磁盘文件后缀</div>
-        </div>
+        <Transition name="glass-pop-up">
+          <div v-if="uiStore.languageMenuOpen" class="glass-popover status-popover lang-popover" @click.stop>
+            <button class="enc-row" @click="openLanguagePicker">
+              <span>切换语法高亮…</span>
+            </button>
+            <button class="enc-row" @click="triggerSaveAsOtherFormat">
+              <span>另存为其他格式…</span>
+            </button>
+            <div class="popover-footnote">切换语法不更改磁盘文件后缀</div>
+          </div>
+        </Transition>
       </div>
 
       <!-- 编码与换行 -->
@@ -237,52 +288,58 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
           }}</span>
         </button>
 
-        <div v-if="uiStore.encodingPopoverOpen" class="status-popover encoding-popover" @click.stop>
-          <div class="enc-section">换行符</div>
-          <div class="enc-eol-row">
-            <button
-              class="enc-pill"
-              :class="{ active: doc.lineEnding === 'lf' }"
-              @click="applyLineEnding('lf')"
-            >
-              LF (macOS / Linux)
-            </button>
-            <button
-              class="enc-pill"
-              :class="{ active: doc.lineEnding === 'crlf' }"
-              @click="applyLineEnding('crlf')"
-            >
-              CRLF (Windows)
-            </button>
-          </div>
-
-          <div class="enc-divider" />
-          <div class="enc-section">保存编码转换</div>
-          <button
-            v-for="opt in ENCODING_OPTIONS"
-            :key="opt.value"
-            class="enc-row"
-            @click="applyEncoding(opt.value)"
+        <Transition name="glass-pop-up">
+          <div
+            v-if="uiStore.encodingPopoverOpen"
+            class="glass-popover status-popover encoding-popover"
+            @click.stop
           >
-            <span>{{ opt.label }}</span>
-            <Icon v-if="doc.encoding === opt.value" name="check" :size="12" class="enc-check" />
-          </button>
-
-          <template v-if="doc.boundPath">
-            <div class="enc-divider" />
-            <div class="enc-section">按编码重新打开</div>
-            <div class="reopen-grid">
+            <div class="enc-section">换行符</div>
+            <div class="enc-eol-row">
               <button
-                v-for="opt in ENCODING_OPTIONS.slice(0, 5)"
-                :key="'reopen-' + opt.value"
                 class="enc-pill"
-                @click="reopenWithEncoding(opt.value)"
+                :class="{ active: doc.lineEnding === 'lf' }"
+                @click="applyLineEnding('lf')"
               >
-                {{ opt.label }}
+                LF (macOS / Linux)
+              </button>
+              <button
+                class="enc-pill"
+                :class="{ active: doc.lineEnding === 'crlf' }"
+                @click="applyLineEnding('crlf')"
+              >
+                CRLF (Windows)
               </button>
             </div>
-          </template>
-        </div>
+
+            <div class="enc-divider" />
+            <div class="enc-section">保存编码转换</div>
+            <button
+              v-for="opt in ENCODING_OPTIONS"
+              :key="opt.value"
+              class="enc-row"
+              @click="applyEncoding(opt.value)"
+            >
+              <span>{{ opt.label }}</span>
+              <Icon v-if="doc.encoding === opt.value" name="check" :size="12" class="enc-check" />
+            </button>
+
+            <template v-if="doc.boundPath">
+              <div class="enc-divider" />
+              <div class="enc-section">按编码重新打开</div>
+              <div class="reopen-grid">
+                <button
+                  v-for="opt in ENCODING_OPTIONS.slice(0, 5)"
+                  :key="'reopen-' + opt.value"
+                  class="enc-pill"
+                  @click="reopenWithEncoding(opt.value)"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+            </template>
+          </div>
+        </Transition>
       </div>
     </div>
   </footer>
@@ -295,7 +352,7 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
   align-items: center;
   justify-content: space-between;
   height: var(--statusbar-height);
-  padding: 0 10px;
+  padding: 0 12px;
   background: var(--bg-statusbar);
   border-top: 1px solid var(--border-hairline);
   font-size: 11.5px;
@@ -316,12 +373,12 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
   font-size: 11.5px;
   color: var(--text-secondary);
-  transition: background-color 0.1s ease, color 0.1s ease;
+  transition: background-color 120ms ease, color 120ms ease, transform 110ms var(--ease-apple-out);
   white-space: nowrap;
 }
 
@@ -331,10 +388,44 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
   color: var(--text-primary);
 }
 
+.status-btn:active {
+  transform: scale(0.97);
+}
+
+.status-settings-btn {
+  width: 22px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.settings-gear-icon {
+  transition: transform 220ms var(--ease-apple-out);
+}
+
+.status-settings-btn:hover .settings-gear-icon {
+  transform: rotate(35deg);
+}
+
+.status-divider {
+  width: 1px;
+  height: 12px;
+  background: var(--border-hairline);
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-gear-icon {
+    transition: none;
+  }
+
+  .status-settings-btn:hover .settings-gear-icon {
+    transform: none;
+  }
+}
+
 .status-metric {
-  font-size: 11.5px;
   color: var(--text-secondary);
-  white-space: nowrap;
 }
 
 .folder-name {
@@ -378,22 +469,19 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
 .status-popover {
   position: absolute;
   right: 0;
-  bottom: 26px;
+  bottom: calc(100% + 8px);
   padding: 6px;
-  border-radius: 10px;
-  background: var(--bg-popover);
-  border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-popover);
-  backdrop-filter: blur(20px);
+  border-radius: var(--radius-panel, 12px);
+  transform-origin: bottom right;
   z-index: 170;
 }
 
 .lang-popover {
-  width: 184px;
+  width: 188px;
 }
 
 .encoding-popover {
-  width: 224px;
+  width: 228px;
   padding: 8px;
 }
 
@@ -422,11 +510,12 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
 
 .enc-pill {
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-item, 8px);
   font-size: 11.5px;
   border: 1px solid var(--border-control);
   background: var(--bg-control);
   color: var(--text-primary);
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
 }
 
 .enc-pill.active,
@@ -441,10 +530,11 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
   justify-content: space-between;
   width: 100%;
   padding: 5px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-item, 8px);
   font-size: 12px;
   color: var(--text-primary);
   text-align: left;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
 .enc-row:hover {

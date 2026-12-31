@@ -6,8 +6,10 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import TitleBar from './components/TitleBar.vue'
 import Sidebar from './components/Sidebar.vue'
 import EditorPane from './components/EditorPane.vue'
+import MarkdownPreviewPane from './components/MarkdownPreviewPane.vue'
 import LargeFileViewer from './components/LargeFileViewer.vue'
 import StatusBar from './components/StatusBar.vue'
+import DynamicIslandToast from './components/DynamicIslandToast.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import SaveSheet from './components/SaveSheet.vue'
 import DialogsOverlay from './components/DialogsOverlay.vue'
@@ -18,6 +20,10 @@ import { useWorkspaceStore } from './stores/workspace'
 import { useUiStore } from './stores/ui'
 import { ipc, parseIpcError } from './ipc/bridge'
 import { buildEffectiveBindings, ChordKeymapMatcher } from './commands/keymap'
+import { isMarkdownDocument } from './editor/markdown'
+import { syncMonacoTheme } from './editor/monaco-env'
+import { runThemeWaveTransition } from './utils/spring'
+import type { EditorDocument, ThemePresetId } from './types/models'
 import {
   executeCommand,
   registerCommands,
@@ -71,16 +77,39 @@ const effectiveDark = computed(() =>
   settingsStore.resolveEffectiveDark(activeDoc.value?.languageId ?? 'plaintext'),
 )
 
+const activePreset = computed<ThemePresetId>(
+  () => settingsStore.settings.appearance.themePreset ?? 'classic',
+)
+
+const sidebarVisible = computed(() => uiStore.sidebarOpen && !uiStore.distractionFree)
+
+function shouldShowMarkdownPreview(slot: PaneSlot, paneDoc: EditorDocument | null): boolean {
+  if (uiStore.markdownPreviewMode === 'off' || !paneDoc || paneDoc.isLargeFilePreview) {
+    return false
+  }
+  if (!isMarkdownDocument(paneDoc.languageId, paneDoc.title)) {
+    return false
+  }
+  return docsStore.layoutMode === 'single' || docsStore.focusedPaneSlot === slot
+}
+
 function setPaneRef(slot: PaneSlot, el: unknown): void {
   paneRefs.value[slot] = (el as InstanceType<typeof EditorPane> | null) ?? null
 }
 
 watch(
-  [effectiveDark, () => settingsStore.isMac, () => settingsStore.settings.customTheme],
+  [
+    effectiveDark,
+    activePreset,
+    () => settingsStore.isMac,
+    () => settingsStore.settings.customTheme,
+  ],
   () => {
     document.documentElement.dataset.theme = effectiveDark.value ? 'dark' : 'light'
+    document.documentElement.dataset.preset = activePreset.value
     document.documentElement.dataset.platform = settingsStore.isMac ? 'macos' : 'windows'
     settingsStore.applyCustomThemeCss(effectiveDark.value)
+    syncMonacoTheme(effectiveDark.value, activePreset.value, settingsStore.settings.customTheme)
   },
   { immediate: true, deep: true },
 )
@@ -1147,6 +1176,52 @@ function setupCommandRegistry(): void {
 
     // ===== 布局、视图与偏好 =====
     {
+      id: 'view.toggleTheme',
+      titleZh: '切换白日 / 夜晚模式',
+      titleEn: 'Toggle Day / Night Theme',
+      category: '视图',
+      keywords: ['theme', 'dark', 'light', 'night', 'day', '主题', '夜间', '白日', 'qhrz', 'yj'],
+      run: async () => {
+        const originEl = document.querySelector<HTMLElement>('[data-theme-toggle-btn]')
+        let nextMode: 'light' | 'dark' = effectiveDark.value ? 'light' : 'dark'
+        await runThemeWaveTransition(originEl, async () => {
+          nextMode = await settingsStore.toggleDayNightTheme(
+            docsStore.activeDoc?.languageId ?? 'plaintext',
+          )
+        })
+        docsStore.showToast(nextMode === 'dark' ? '已切换至夜晚模式' : '已切换至白日模式')
+      },
+    },
+    {
+      id: 'view.setThemeSystem',
+      titleZh: '主题跟随系统外观',
+      titleEn: 'Theme: Follow System',
+      category: '视图',
+      keywords: ['theme', 'system', 'auto', '主题', '跟随系统', 'xt'],
+      run: async () => {
+        const originEl = document.querySelector<HTMLElement>('[data-theme-toggle-btn]')
+        await runThemeWaveTransition(originEl, async () => {
+          await settingsStore.resetThemeToSystem()
+        })
+        docsStore.showToast('已恢复主题跟随系统')
+      },
+    },
+    {
+      id: 'view.toggleMarkdownPreview',
+      titleZh: '切换 Markdown 实时预览',
+      titleEn: 'Toggle Markdown Preview',
+      category: '视图',
+      keywords: ['markdown', 'preview', 'md', 'yl', '预览'],
+      run: () => {
+        const doc = docsStore.activeDoc
+        if (!doc || !isMarkdownDocument(doc.languageId, doc.title)) {
+          docsStore.showToast('当前文档不是 Markdown，请打开 .md 文件或切换语法为 Markdown 后再预览')
+          return
+        }
+        uiStore.toggleMarkdownPreview()
+      },
+    },
+    {
       id: 'nav.setLanguage',
       titleZh: '切换语法高亮模式',
       titleEn: 'Set Syntax / Language',
@@ -1360,6 +1435,7 @@ function onGlobalKeydown(ev: KeyboardEvent): void {
     if (
       uiStore.folderPopoverOpen ||
       uiStore.encodingPopoverOpen ||
+      uiStore.languageMenuOpen ||
       uiStore.moreMenuOpen ||
       uiStore.layoutMenuOpen
     ) {
@@ -1533,9 +1609,14 @@ onBeforeUnmount(() => {
     />
 
     <div class="workspace-body">
-      <Sidebar v-if="uiStore.sidebarOpen && !uiStore.distractionFree" />
+      <Transition name="sidebar-float">
+        <Sidebar v-if="sidebarVisible" />
+      </Transition>
 
-      <main class="editors-area" :class="'layout-' + docsStore.layoutMode">
+      <main
+        class="editors-area"
+        :class="['layout-' + docsStore.layoutMode, { 'with-floating-sidebar': sidebarVisible }]"
+      >
         <div
           v-for="slot in visibleSlots"
           :key="slot"
@@ -1569,12 +1650,35 @@ onBeforeUnmount(() => {
               :doc="docsStore.getDocForPane(slot)!"
               @open-full-mode="(p) => docsStore.openFileFromPath(p, { forceFullMode: true })"
             />
-            <EditorPane
+            <div
               v-else
-              :ref="(el) => setPaneRef(slot, el)"
-              :pane="slot"
-              :doc="docsStore.getDocForPane(slot)!"
-            />
+              class="pane-content-row"
+              :class="{
+                'md-split':
+                  shouldShowMarkdownPreview(slot, docsStore.getDocForPane(slot)) &&
+                  uiStore.markdownPreviewMode === 'split',
+              }"
+            >
+              <EditorPane
+                v-show="
+                  !(
+                    shouldShowMarkdownPreview(slot, docsStore.getDocForPane(slot)) &&
+                    uiStore.markdownPreviewMode === 'preview'
+                  )
+                "
+                :ref="(el) => setPaneRef(slot, el)"
+                :pane="slot"
+                :doc="docsStore.getDocForPane(slot)!"
+              />
+              <MarkdownPreviewPane
+                v-if="shouldShowMarkdownPreview(slot, docsStore.getDocForPane(slot))"
+                :content="docsStore.getDocForPane(slot)!.content"
+                :title="docsStore.getDocForPane(slot)!.title"
+                :mode="uiStore.markdownPreviewMode === 'preview' ? 'preview' : 'split'"
+                @update:mode="(m) => uiStore.setMarkdownPreviewMode(m)"
+                @close="uiStore.setMarkdownPreviewMode('off')"
+              />
+            </div>
           </template>
         </div>
       </main>
@@ -1584,19 +1688,13 @@ onBeforeUnmount(() => {
 
     <button
       v-if="uiStore.distractionFree"
-      class="exit-zen-pill"
+      class="exit-zen-pill glass-capsule"
       @click="uiStore.distractionFree = false"
     >
       退出专注模式
     </button>
 
-    <div
-      v-if="docsStore.toastMessage"
-      class="toast-pill"
-      :class="{ error: docsStore.toastMessage.isError }"
-    >
-      {{ docsStore.toastMessage.text }}
-    </div>
+    <DynamicIslandToast :toast="docsStore.toastMessage" />
 
     <PeekAndIncrementalOverlay />
     <CommandPalette />
@@ -1620,6 +1718,8 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   overflow: hidden;
+  position: relative;
+  background: var(--workspace-backdrop, var(--bg-canvas));
 }
 
 .editors-area {
@@ -1628,6 +1728,31 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: grid;
   overflow: hidden;
+  gap: 1px;
+  background: var(--border-hairline);
+  transition:
+    margin 220ms var(--ease-apple-out),
+    border-radius 220ms var(--ease-apple-out);
+}
+
+.editors-area.with-floating-sidebar {
+  margin: 8px;
+  border-radius: var(--radius-shell, 14px);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.04);
+}
+
+.pane-content-row {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.pane-content-row.md-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 1px;
   background: var(--border-hairline);
 }
@@ -1692,38 +1817,17 @@ onBeforeUnmount(() => {
   position: fixed;
   top: 12px;
   right: 16px;
-  padding: 4px 10px;
+  padding: 5px 12px;
   border-radius: 999px;
   font-size: 11.5px;
-  background: var(--bg-popover);
-  border: 1px solid var(--border-popover);
   color: var(--text-secondary);
-  opacity: 0.45;
-  transition: opacity 0.15s ease;
+  opacity: 0.55;
+  transition: opacity 160ms var(--ease-apple-out), color 160ms ease;
   z-index: 120;
 }
 
 .exit-zen-pill:hover {
   opacity: 1;
   color: var(--text-primary);
-}
-
-.toast-pill {
-  position: fixed;
-  right: 16px;
-  bottom: 42px;
-  padding: 7px 13px;
-  border-radius: 9px;
-  font-size: 12px;
-  background: var(--bg-popover);
-  border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-popover);
-  color: var(--text-primary);
-  z-index: 350;
-}
-
-.toast-pill.error {
-  border-color: var(--danger);
-  color: var(--danger);
 }
 </style>

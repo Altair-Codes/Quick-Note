@@ -81,7 +81,7 @@ async function copyBoundPath(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="doc" class="folder-popover" @click.stop>
+  <div v-if="doc" class="folder-popover glass-popover" @click.stop>
     <!-- 未绑定路径的新稿：允许为本篇临时更换目录，不改动全局默认目录 -->
     <template v-if="!doc.boundPath">
       <div class="popover-header">本次保存到</div>
@@ -179,28 +179,27 @@ async function copyBoundPath(): Promise<void> {
 <style scoped>
 .folder-popover {
   position: absolute;
-  left: 10px;
+  left: 12px;
   bottom: calc(var(--statusbar-height) + 8px);
   width: 286px;
-  padding: 10px 8px 8px;
-  border-radius: var(--radius-lg);
-  background: var(--bg-popover);
-  border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-popover);
-  backdrop-filter: blur(22px);
+  padding: 8px 5px 7px;
+  border-radius: var(--radius-panel, 12px);
+  transform-origin: bottom left;
   z-index: 160;
 }
 
 .popover-arrow {
   position: absolute;
-  left: 26px;
-  bottom: -6px;
+  left: 56px;
+  bottom: -5.5px;
   width: 11px;
   height: 11px;
-  background: var(--bg-popover);
-  border-right: 1px solid var(--border-popover);
-  border-bottom: 1px solid var(--border-popover);
+  background: var(--glass-bg-elevated, var(--bg-popover));
+  border-right: 1px solid var(--glass-border, var(--border-popover));
+  border-bottom: 1px solid var(--glass-border, var(--border-popover));
   transform: rotate(45deg);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  pointer-events: none;
 }
 
 .popover-header {
@@ -223,11 +222,27 @@ async function copyBoundPath(): Promise<void> {
   gap: 9px;
   width: 100%;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: 7px;
   font-size: 13px;
   color: var(--text-primary);
   text-align: left;
-  transition: background-color 0.1s ease, color 0.1s ease;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease,
+    transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.popover-row:active {
+  transform: scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popover-row {
+    transition: none;
+  }
+  .popover-row:active {
+    transform: none;
+  }
 }
 
 .popover-row:hover {

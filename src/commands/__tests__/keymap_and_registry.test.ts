@@ -98,6 +98,52 @@ describe('双端快捷键与和弦匹配', () => {
       'mark.set',
     )
   })
+
+  it('支持切换白日/夜晚主题与 Markdown 预览默认键位及自定义覆写', () => {
+    const themeBinding = DEFAULT_SHORTCUTS.find((b) => b.commandId === 'view.toggleTheme')!
+    const previewBinding = DEFAULT_SHORTCUTS.find(
+      (b) => b.commandId === 'view.toggleMarkdownPreview',
+    )!
+    expect(themeBinding).toBeDefined()
+    expect(previewBinding).toBeDefined()
+
+    expect(formatShortcutLabel(themeBinding.steps, true)).toBe('⌥⌘T')
+    expect(formatShortcutLabel(themeBinding.steps, false)).toBe('Ctrl+Alt+T')
+    expect(formatShortcutLabel(previewBinding.steps, true)).toBe('⇧⌘V')
+    expect(formatShortcutLabel(previewBinding.steps, false)).toBe('Ctrl+Shift+V')
+
+    const matcher = new ChordKeymapMatcher()
+    // macOS 原生菜单接管不重复触发，Windows 端直接触发
+    expect(
+      matcher.match(fakeKeyEvent({ key: 't', code: 'KeyT', metaKey: true, altKey: true }), true),
+    ).toBeNull()
+    expect(
+      matcher.match(fakeKeyEvent({ key: 't', code: 'KeyT', ctrlKey: true, altKey: true }), false),
+    ).toBe('view.toggleTheme')
+    expect(
+      matcher.match(fakeKeyEvent({ key: 'v', code: 'KeyV', ctrlKey: true, shiftKey: true }), false),
+    ).toBe('view.toggleMarkdownPreview')
+
+    // 自定义覆写后在 macOS 上立即由前端接管生效
+    const overridden = buildEffectiveBindings({
+      'view.toggleTheme': 'Mod+Alt+D',
+      'view.toggleMarkdownPreview': 'Mod+Alt+V',
+    })
+    expect(
+      matcher.match(
+        fakeKeyEvent({ key: 'd', code: 'KeyD', metaKey: true, altKey: true }),
+        true,
+        overridden,
+      ),
+    ).toBe('view.toggleTheme')
+    expect(
+      matcher.match(
+        fakeKeyEvent({ key: 'v', code: 'KeyV', metaKey: true, altKey: true }),
+        true,
+        overridden,
+      ),
+    ).toBe('view.toggleMarkdownPreview')
+  })
 })
 
 describe('统一命令面板与拼音检索', () => {

@@ -53,13 +53,21 @@ select {
   font-size: 12.5px;
   color: var(--text-primary);
   outline: none;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    background-color 140ms ease;
 }
 
 input:focus,
 select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2.5px var(--accent-soft);
+}
+
+/* 等宽数字工具类，防止实时计数与坐标抖动 */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* 原生风格细滚动条 */
@@ -84,6 +92,47 @@ select:focus {
   background-clip: content-box;
 }
 
+/* ==========================================================================
+   macOS 26 液态玻璃共享材质类
+   ========================================================================== */
+.glass-surface {
+  background-color: var(--glass-bg);
+  background-image: var(--glass-sheen);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    var(--glass-shadow);
+}
+
+.glass-capsule {
+  background-color: var(--glass-bg-capsule);
+  background-image: var(--glass-sheen);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-pill);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    var(--glass-capsule-shadow);
+}
+
+.glass-popover {
+  background-color: var(--glass-bg-elevated);
+  background-image: var(--glass-sheen);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-panel);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    var(--glass-shadow);
+}
+
+/* ==========================================================================
+   基础控件与清脆按压回弹（显式声明过渡属性，避免全属性过渡）
+   ========================================================================== */
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -92,7 +141,10 @@ select:focus {
   height: 28px;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    transform 120ms var(--ease-apple-out);
 }
 
 .icon-btn:hover {
@@ -122,7 +174,10 @@ select:focus {
   background: var(--bg-control);
   font-size: 12px;
   color: var(--text-primary);
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    transform 120ms var(--ease-apple-out);
 }
 
 .btn-quiet:hover {
@@ -141,7 +196,9 @@ select:focus {
   color: var(--text-on-accent);
   font-size: 12.5px;
   font-weight: 500;
-  transition: background-color 0.12s ease;
+  transition:
+    background-color 120ms ease,
+    transform 120ms var(--ease-apple-out);
 }
 
 .btn-primary:hover {
@@ -159,10 +216,21 @@ select:focus {
   color: var(--danger);
   font-size: 12.5px;
   font-weight: 500;
+  transition:
+    filter 120ms ease,
+    background-color 120ms ease,
+    transform 120ms var(--ease-apple-out);
 }
 
 .btn-danger:hover {
   filter: brightness(0.95);
+}
+
+.icon-btn:active:not(:disabled),
+.btn-quiet:active:not(:disabled),
+.btn-primary:active:not(:disabled),
+.btn-danger:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 /* 原生 macOS 风格 Toggle 开关 */
@@ -172,10 +240,16 @@ select:focus {
   align-items: center;
   width: 38px;
   height: 22px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(128, 138, 152, 0.34);
-  transition: background-color 0.18s ease;
+  transition:
+    background-color 180ms ease,
+    transform 120ms var(--ease-apple-out);
   flex-shrink: 0;
+}
+
+.native-switch:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 .native-switch.checked {
@@ -189,11 +263,142 @@ select:focus {
   background: #FFFFFF;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
   transform: translateX(2px);
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 200ms var(--ease-apple-out);
 }
 
 .native-switch.checked .native-switch-thumb {
   transform: translateX(18px);
+}
+
+/* ==========================================================================
+   Vue <Transition> 液态玻璃浮层、弹窗与悬浮侧栏过渡
+   开 180ms / 关 125ms，缩放起点 0.95 锚定触发方向
+   ========================================================================== */
+.glass-pop-enter-active {
+  transform-origin: top right;
+  transition:
+    opacity var(--dur-open) var(--ease-apple-out),
+    transform var(--dur-open) var(--ease-apple-out);
+}
+
+.glass-pop-leave-active {
+  transform-origin: top right;
+  transition:
+    opacity var(--dur-close) ease-in,
+    transform var(--dur-close) ease-in;
+}
+
+.glass-pop-enter-from,
+.glass-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.95) translateY(-4px);
+}
+
+.glass-pop-up-enter-active {
+  transform-origin: bottom center;
+  transition:
+    opacity var(--dur-open) var(--ease-apple-out),
+    transform var(--dur-open) var(--ease-apple-out);
+}
+
+.glass-pop-up-leave-active {
+  transform-origin: bottom center;
+  transition:
+    opacity var(--dur-close) ease-in,
+    transform var(--dur-close) ease-in;
+}
+
+.glass-pop-up-enter-from,
+.glass-pop-up-leave-to {
+  opacity: 0;
+  transform: scale(0.95) translateY(5px);
+}
+
+.glass-modal-enter-active {
+  transition: opacity var(--dur-open) var(--ease-apple-out);
+}
+
+.glass-modal-leave-active {
+  transition: opacity var(--dur-close) ease-in;
+}
+
+.glass-modal-enter-active > * {
+  transition:
+    opacity var(--dur-open) var(--ease-apple-out),
+    transform var(--dur-open) var(--ease-apple-out);
+}
+
+.glass-modal-leave-active > * {
+  transition:
+    opacity var(--dur-close) ease-in,
+    transform var(--dur-close) ease-in;
+}
+
+.glass-modal-enter-from,
+.glass-modal-leave-to {
+  opacity: 0;
+}
+
+.glass-modal-enter-from > *,
+.glass-modal-leave-to > * {
+  opacity: 0;
+  transform: scale(0.95) translateY(-6px);
+}
+
+.sidebar-float-enter-active {
+  transition:
+    opacity var(--dur-open) var(--ease-apple-out),
+    transform var(--dur-open) var(--ease-apple-out);
+}
+
+.sidebar-float-leave-active {
+  transition:
+    opacity var(--dur-close) ease-in,
+    transform var(--dur-close) ease-in;
+}
+
+.sidebar-float-enter-from,
+.sidebar-float-leave-to {
+  opacity: 0;
+  transform: translateX(-12px) scale(0.985);
+}
+
+/* ==========================================================================
+   View Transitions API 圆形水波日夜转场 & 不支持环境平滑降级
+   ========================================================================== */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 2;
+  animation: frostnote-theme-wave 420ms var(--ease-apple-out) both;
+}
+
+@keyframes frostnote-theme-wave {
+  from {
+    clip-path: circle(0px at var(--vt-x, 50%) var(--vt-y, 50%));
+  }
+  to {
+    clip-path: circle(var(--vt-r, 150vmax) at var(--vt-x, 50%) var(--vt-y, 50%));
+  }
+}
+
+:root.theme-fading,
+:root.theme-fading body,
+:root.theme-fading .titlebar,
+:root.theme-fading .sidebar,
+:root.theme-fading .statusbar {
+  transition:
+    background-color 180ms ease,
+    color 180ms ease,
+    border-color 180ms ease;
 }
 
 /* Monaco 行级增量 Diff 槽标与书签槽标 */
@@ -230,12 +435,33 @@ select:focus {
   background: var(--accent);
 }
 
+/* ==========================================================================
+   无障碍降级：尊重系统减少动态效果偏好
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
+  }
+}
+
 /* 打印专用样式：隐藏窗口外壳，仅保留纯净文档内容 */
 @media print {
   .titlebar,
   .sidebar,
   .statusbar,
   .toast-pill,
+  .dynamic-island-toast,
+  .md-preview-toolbar,
   .inc-find-bar,
   .peek-drawer,
   .macro-rec-pill,

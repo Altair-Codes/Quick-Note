@@ -80,12 +80,18 @@ pub struct LanguageViewOverride {
     pub tab_size: Option<u8>,
 }
 
+fn default_theme_preset() -> String {
+    "classic".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppearanceSettings {
     pub global_theme: ThemePreference,
     pub plain_text_theme: ThemeOverride,
     pub code_theme: ThemeOverride,
+    #[serde(default = "default_theme_preset")]
+    pub theme_preset: String,
     pub plain_text_font_size: u16,
     pub code_font_size: u16,
     pub line_height: f32,
@@ -106,6 +112,7 @@ impl Default for AppearanceSettings {
             global_theme: ThemePreference::System,
             plain_text_theme: ThemeOverride::Inherit,
             code_theme: ThemeOverride::Inherit,
+            theme_preset: default_theme_preset(),
             plain_text_font_size: 16,
             code_font_size: 14,
             line_height: 1.7,
@@ -381,6 +388,9 @@ impl AppSettings {
         if self.default_format_id.is_none() {
             self.default_format_id = Some(infer_format_id_from_extension(&self.default_extension));
         }
+        if self.appearance.theme_preset.trim().is_empty() {
+            self.appearance.theme_preset = default_theme_preset();
+        }
         self.appearance.plain_text_font_size = self.appearance.plain_text_font_size.clamp(11, 36);
         self.appearance.code_font_size = self.appearance.code_font_size.clamp(10, 32);
         self.appearance.line_height = self.appearance.line_height.clamp(1.2, 2.4);
@@ -528,5 +538,46 @@ mod tests {
                 Some(expected_name)
             );
         }
+    }
+
+    #[test]
+    fn appearance_theme_preset_defaults_for_legacy_json_and_roundtrips() {
+        let legacy_json = r#"{
+            "globalTheme": "system",
+            "plainTextTheme": "inherit",
+            "codeTheme": "inherit",
+            "plainTextFontSize": 16,
+            "codeFontSize": 14,
+            "lineHeight": 1.7,
+            "plainTextWordWrap": true,
+            "plainTextLineNumbers": false,
+            "plainTextMinimap": false,
+            "codeWordWrap": false,
+            "codeLineNumbers": true,
+            "codeMinimap": false,
+            "tabSize": 2
+        }"#;
+
+        let legacy: AppearanceSettings = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy.theme_preset, "classic");
+
+        let mut custom = legacy;
+        custom.theme_preset = "moss-pine".to_string();
+        let serialized = serde_json::to_string(&custom).unwrap();
+        assert!(serialized.contains("\"themePreset\":\"moss-pine\""));
+
+        let roundtripped: AppearanceSettings = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(roundtripped.theme_preset, "moss-pine");
+        assert_eq!(roundtripped, custom);
+
+        let empty_preset = AppSettings {
+            appearance: AppearanceSettings {
+                theme_preset: "   ".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(empty_preset.appearance.theme_preset, "classic");
     }
 }

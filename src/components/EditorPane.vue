@@ -5,7 +5,7 @@ import { useDocumentsStore } from '../stores/documents'
 import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
 import { ipc } from '../ipc/bridge'
-import { initMonacoOfflineEnvironment } from '../editor/monaco-env'
+import { initMonacoOfflineEnvironment, syncMonacoTheme } from '../editor/monaco-env'
 import {
   ensureMonacoModel,
   registerPaneEditor,
@@ -56,6 +56,14 @@ let lastJumpRecordedLine = 1
 
 const viewOpts = computed(() => settingsStore.resolveViewOptionsForLanguage(props.doc.languageId))
 const isDark = computed(() => settingsStore.resolveEffectiveDark(props.doc.languageId))
+
+function syncCurrentMonacoTheme(): void {
+  syncMonacoTheme(
+    isDark.value,
+    settingsStore.settings.appearance.themePreset ?? 'classic',
+    settingsStore.settings.customTheme,
+  )
+}
 
 const activeHunkInspect = computed(() =>
   uiStore.hunkInspect && uiStore.hunkInspect.docId === props.doc.docId
@@ -315,6 +323,7 @@ function attachDocument(doc: EditorDocument): void {
 function mountEditor(): void {
   if (!editorHostRef.value) return
   initMonacoOfflineEnvironment()
+  syncCurrentMonacoTheme()
 
   editor = monaco.editor.create(editorHostRef.value, buildEditorOptions())
   registerPaneEditor(props.pane, editor)
@@ -446,6 +455,7 @@ function mountDiffEditor(): void {
   const baseText = props.doc.externalConflict?.diskText ?? props.doc.diffBaseText
   if (baseText === null) return
   initMonacoOfflineEnvironment()
+  syncCurrentMonacoTheme()
   diffEditor = monaco.editor.createDiffEditor(diffHostRef.value, {
     theme: isDark.value ? 'frostnote-dark' : 'frostnote-light',
     readOnly: true,
@@ -494,14 +504,23 @@ watch(
 )
 
 watch(
+  [
+    isDark,
+    () => settingsStore.settings.appearance.themePreset,
+    () => settingsStore.settings.customTheme,
+  ],
+  () => {
+    syncCurrentMonacoTheme()
+  },
+  { deep: true },
+)
+
+watch(
   [viewOpts, isDark, () => uiStore.distractionFree],
   () => {
     if (editor) {
       editor.updateOptions(buildEditorOptions())
       editor.layout()
-    }
-    if (diffEditor) {
-      monaco.editor.setTheme(isDark.value ? 'frostnote-dark' : 'frostnote-light')
     }
   },
   { deep: true },

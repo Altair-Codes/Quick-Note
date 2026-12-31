@@ -3,12 +3,14 @@ import { computed, ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { ipc } from '../ipc/bridge'
 import { isPlainTextLanguage } from '../editor/languages'
+import { DEFAULT_THEME_PRESET_ID, isValidThemePresetId } from '../styles/themes'
 import type {
   AppEnvironmentInfo,
   AppSettings,
   LanguageViewOverride,
   ThemeOverride,
   ThemePreference,
+  ThemePresetId,
 } from '../types/models'
 
 export function createDefaultSettings(): AppSettings {
@@ -31,6 +33,7 @@ export function createDefaultSettings(): AppSettings {
     startupBehavior: 'restore_session',
     appearance: {
       globalTheme: 'system',
+      themePreset: DEFAULT_THEME_PRESET_ID,
       plainTextTheme: 'inherit',
       codeTheme: 'inherit',
       plainTextFontSize: 16,
@@ -74,7 +77,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const env = ref<AppEnvironmentInfo>({
     appName: 'QuickNote',
     displayNameZh: '快捷笔记',
-    version: '0.1.6',
+    version: '0.1.7',
     platform: navigator.platform.toLowerCase().includes('mac') ? 'macos' : 'windows',
     fileManagerName: navigator.platform.toLowerCase().includes('mac') ? 'Finder' : '资源管理器',
     documentsDir: '',
@@ -167,6 +170,31 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  function mergeWithDefaults(persisted?: Partial<AppSettings> | null): AppSettings {
+    const defaults = createDefaultSettings()
+    if (!persisted) return defaults
+    const mergedAppearance = {
+      ...defaults.appearance,
+      ...(persisted.appearance ?? {}),
+    }
+    if (!isValidThemePresetId(mergedAppearance.themePreset)) {
+      mergedAppearance.themePreset = DEFAULT_THEME_PRESET_ID
+    }
+    return {
+      ...defaults,
+      ...persisted,
+      appearance: mergedAppearance,
+      quickExtensions: {
+        ...defaults.quickExtensions,
+        ...(persisted.quickExtensions ?? {}),
+      },
+      customTheme: {
+        ...defaults.customTheme,
+        ...(persisted.customTheme ?? {}),
+      },
+    }
+  }
+
   async function init(): Promise<void> {
     if (typeof window !== 'undefined' && window.matchMedia) {
       const mq = window.matchMedia('(prefers-color-scheme: dark)')
@@ -179,11 +207,7 @@ export const useSettingsStore = defineStore('settings', () => {
     try {
       const [appInfo, persisted] = await Promise.all([ipc.getAppInfo(), ipc.loadSettings()])
       env.value = appInfo
-      settings.value = {
-        ...createDefaultSettings(),
-        ...persisted,
-        customTheme: { ...createDefaultSettings().customTheme, ...(persisted.customTheme ?? {}) },
-      }
+      settings.value = mergeWithDefaults(persisted)
     } catch (err) {
       console.error('初始化应用设置失败:', err)
     } finally {
@@ -192,11 +216,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
     if (!unlistenSettings) {
       unlistenSettings = await listen<AppSettings>('frostnote:settings-changed', (ev) => {
-        settings.value = {
-          ...createDefaultSettings(),
-          ...ev.payload,
-          customTheme: { ...createDefaultSettings().customTheme, ...(ev.payload.customTheme ?? {}) },
-        }
+        settings.value = mergeWithDefaults(ev.payload)
       })
     }
   }
@@ -205,7 +225,41 @@ export const useSettingsStore = defineStore('settings', () => {
     const clone: AppSettings = JSON.parse(JSON.stringify(settings.value))
     mutator(clone)
     const saved = await ipc.saveSettings(clone)
-    settings.value = saved
+    settings.value = mergeWithDefaults(saved)
+  }
+
+  async function toggleDayNightTheme(currentLanguageId: string): Promise<'light' | 'dark'> {
+    const currentlyDark = resolveEffectiveDark(currentLanguageId)
+    const nextTheme: 'light' | 'dark' = currentlyDark ? 'light' : 'dark'
+    const isPlain = isPlainTextLanguage(currentLanguageId)
+
+    await updateSettings((draft) => {
+      draft.appearance.globalTheme = nextTheme
+      if (isPlain) {
+        if (draft.appearance.plainTextTheme !== 'inherit' && draft.appearance.plainTextTheme !== nextTheme) {
+          draft.appearance.plainTextTheme = 'inherit'
+        }
+      } else if (draft.appearance.codeTheme !== 'inherit' && draft.appearance.codeTheme !== nextTheme) {
+        draft.appearance.codeTheme = 'inherit'
+      }
+    })
+
+    return nextTheme
+  }
+
+  async function resetThemeToSystem(): Promise<void> {
+    await updateSettings((draft) => {
+      draft.appearance.globalTheme = 'system'
+      draft.appearance.plainTextTheme = 'inherit'
+      draft.appearance.codeTheme = 'inherit'
+    })
+  }
+
+  async function setThemePreset(preset: ThemePresetId): Promise<void> {
+    const safePreset = isValidThemePresetId(preset) ? preset : DEFAULT_THEME_PRESET_ID
+    await updateSettings((draft) => {
+      draft.appearance.themePreset = safePreset
+    })
   }
 
   async function updateLanguageOverride(
@@ -262,6 +316,9 @@ export const useSettingsStore = defineStore('settings', () => {
     resolveViewOptionsForLanguage,
     init,
     updateSettings,
+    toggleDayNightTheme,
+    resetThemeToSystem,
+    setThemePreset,
     updateLanguageOverride,
     addWordToSpellDictionary,
     recordRecentFile,

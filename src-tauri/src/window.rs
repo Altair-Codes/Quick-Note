@@ -4,6 +4,9 @@ use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindo
 
 static NEXT_WINDOW_SEQ: AtomicU32 = AtomicU32::new(2);
 
+#[cfg(target_os = "macos")]
+const MAC_TRAFFIC_LIGHT_POS: (f64, f64) = (16.0, 24.0);
+
 pub fn configure_main_window<R: Runtime>(window: &WebviewWindow<R>) {
     #[cfg(target_os = "windows")]
     {
@@ -33,6 +36,10 @@ pub fn open_new_editor_window<R: Runtime>(app: &AppHandle<R>) -> Result<String, 
         builder = builder
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
+            .traffic_light_position(tauri::LogicalPosition::new(
+                MAC_TRAFFIC_LIGHT_POS.0,
+                MAC_TRAFFIC_LIGHT_POS.1,
+            ))
             .accept_first_mouse(true);
     }
 
@@ -69,7 +76,11 @@ pub fn open_or_focus_settings_window<R: Runtime>(app: &AppHandle<R>) -> Result<(
     {
         builder = builder
             .title_bar_style(tauri::TitleBarStyle::Overlay)
-            .hidden_title(true);
+            .hidden_title(true)
+            .traffic_light_position(tauri::LogicalPosition::new(
+                MAC_TRAFFIC_LIGHT_POS.0,
+                MAC_TRAFFIC_LIGHT_POS.1,
+            ));
     }
 
     #[cfg(target_os = "windows")]

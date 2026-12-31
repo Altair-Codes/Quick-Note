@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import TreeItem from './TreeItem.vue'
+import SpringSegmentedControl from './SpringSegmentedControl.vue'
 import { useWorkspaceStore } from '../stores/workspace'
 import { useDocumentsStore, basenameOf, dirnameOf } from '../stores/documents'
 import { useSettingsStore } from '../stores/settings'
@@ -20,37 +21,55 @@ const searchInputRef = ref<HTMLInputElement | null>(null)
 const showReplaceBox = ref(false)
 const showHistoryDrawer = ref(false)
 const selectedReplaceFiles = ref<Record<string, boolean>>({})
-const sectionMenuOpen = ref(false)
+const draftFilter = ref('')
 const draftMoreMenu = ref<{ x: number; y: number; draft: DraftSummary } | null>(null)
 
-// 侧栏可拖拽调宽（200–340px）
-const sidebarWidth = ref(settingsStore.settings.sidebarWidth || 224)
+// 侧栏可拖拽调宽（224–360px，确保四段弹簧胶囊始终优雅舒展）
+const MIN_SIDEBAR_W = 224
+const MAX_SIDEBAR_W = 360
+const sidebarWidth = ref(
+  Math.min(MAX_SIDEBAR_W, Math.max(MIN_SIDEBAR_W, settingsStore.settings.sidebarWidth || 240)),
+)
 const resizing = ref(false)
 
 watch(
   () => settingsStore.settings.sidebarWidth,
   (w) => {
     if (w && !resizing.value) {
-      sidebarWidth.value = Math.min(340, Math.max(200, w))
+      sidebarWidth.value = Math.min(MAX_SIDEBAR_W, Math.max(MIN_SIDEBAR_W, w))
     }
   },
 )
 
-const SECTION_ITEMS: Array<{ id: SidebarTab; label: string }> = [
-  { id: 'drafts', label: '草稿' },
-  { id: 'files', label: '项目' },
-  { id: 'search', label: '搜索' },
-  { id: 'recent', label: '最近' },
-]
+const sidebarTabOptions = computed(() => [
+  { value: 'files', label: '项目', title: '项目文件树' },
+  {
+    value: 'drafts',
+    label: '草稿',
+    count: docsStore.savedDraftSummaries.length > 0 ? docsStore.savedDraftSummaries.length : undefined,
+    title: '未保存草稿',
+  },
+  { value: 'search', label: '搜索', title: '工作区查找与替换' },
+  { value: 'recent', label: '最近', title: '最近打开' },
+])
 
-const currentSectionLabel = computed(
-  () => SECTION_ITEMS.find((s) => s.id === uiStore.sidebarTab)?.label ?? '项目',
-)
-
-function selectSection(tab: SidebarTab): void {
-  uiStore.sidebarTab = tab
-  sectionMenuOpen.value = false
+function onSelectSidebarTab(next: string): void {
+  if (next === 'files' || next === 'drafts' || next === 'search' || next === 'recent') {
+    uiStore.sidebarTab = next as SidebarTab
+  }
 }
+
+const recentEmptyFolders = computed(() => settingsStore.settings.recentFolders.slice(0, 5))
+
+const filteredDrafts = computed(() => {
+  const q = draftFilter.value.trim().toLowerCase()
+  if (!q) return docsStore.savedDraftSummaries
+  return docsStore.savedDraftSummaries.filter(
+    (d) =>
+      (d.title || '').toLowerCase().includes(q) ||
+      (d.preview || '').toLowerCase().includes(q),
+  )
+})
 
 function startResize(ev: MouseEvent): void {
   ev.preventDefault()
@@ -59,7 +78,7 @@ function startResize(ev: MouseEvent): void {
   const startW = sidebarWidth.value
 
   const onMove = (moveEv: MouseEvent) => {
-    const next = Math.min(340, Math.max(200, startW + (moveEv.clientX - startX)))
+    const next = Math.min(MAX_SIDEBAR_W, Math.max(MIN_SIDEBAR_W, startW + (moveEv.clientX - startX)))
     sidebarWidth.value = next
   }
   const onUp = () => {
@@ -82,11 +101,10 @@ onBeforeUnmount(() => {
 function openDraftMoreMenu(ev: MouseEvent, draft: DraftSummary): void {
   ev.stopPropagation()
   treeContext.value = null
-  sectionMenuOpen.value = false
   const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect()
   draftMoreMenu.value = {
-    x: Math.min(rect.right - 132, window.innerWidth - 150),
-    y: Math.min(rect.bottom + 4, window.innerHeight - 90),
+    x: Math.min(rect.right - 136, window.innerWidth - 154),
+    y: Math.min(rect.bottom + 6, window.innerHeight - 96),
     draft,
   }
 }
@@ -161,6 +179,11 @@ async function openFolderDialog(): Promise<void> {
   }
 }
 
+async function openRecentFolder(folder: string): Promise<void> {
+  await workspace.openFolder(folder)
+  uiStore.sidebarTab = 'files'
+}
+
 async function addFolderToWorkspace(): Promise<void> {
   const folder = await ipc.pickFolder('向工作区添加文件夹')
   if (folder) {
@@ -170,6 +193,7 @@ async function addFolderToWorkspace(): Promise<void> {
 }
 
 function onTreeContext(payload: { event: MouseEvent; entry: TreeEntry }): void {
+  draftMoreMenu.value = null
   treeContext.value = {
     x: Math.min(payload.event.clientX, window.innerWidth - 196),
     y: Math.min(payload.event.clientY, window.innerHeight - 230),
@@ -179,6 +203,7 @@ function onTreeContext(payload: { event: MouseEvent; entry: TreeEntry }): void {
 }
 
 function openRootContext(ev: MouseEvent, root: string): void {
+  draftMoreMenu.value = null
   treeContext.value = {
     x: Math.min(ev.clientX, window.innerWidth - 196),
     y: Math.min(ev.clientY, window.innerHeight - 230),
@@ -305,68 +330,19 @@ function formatTime(ms: number): string {
 
 <template>
   <aside
-    class="sidebar"
+    class="sidebar glass-surface"
     :style="{ width: sidebarWidth + 'px' }"
-    @click="treeContext = null; sectionMenuOpen = false; draftMoreMenu = null"
+    @click="treeContext = null; draftMoreMenu = null"
   >
-    <!-- 顶部栏目标题下拉选择器（替代原先四个等宽文字按钮） -->
+    <!-- 顶部弹簧分段胶囊导航：直切 项目 / 草稿 / 搜索 / 最近 -->
     <div class="sidebar-header">
-      <div class="section-picker-anchor" @click.stop>
-        <button
-          class="section-picker-btn"
-          :aria-expanded="sectionMenuOpen"
-          @click="sectionMenuOpen = !sectionMenuOpen"
-        >
-          <span class="section-title">{{ currentSectionLabel }}</span>
-          <span
-            v-if="uiStore.sidebarTab === 'drafts' && docsStore.savedDraftSummaries.length"
-            class="section-count"
-          >
-            {{ docsStore.savedDraftSummaries.length }}
-          </span>
-          <Icon name="chevron-down" :size="12" class="section-chev" />
-        </button>
-
-        <div v-if="sectionMenuOpen" class="section-dropdown">
-          <button
-            v-for="item in SECTION_ITEMS"
-            :key="item.id"
-            class="section-option"
-            :class="{ active: uiStore.sidebarTab === item.id }"
-            @click="selectSection(item.id)"
-          >
-            <span>{{ item.label }}</span>
-            <span
-              v-if="item.id === 'drafts' && docsStore.savedDraftSummaries.length"
-              class="opt-count"
-            >
-              {{ docsStore.savedDraftSummaries.length }}
-            </span>
-            <Icon v-if="uiStore.sidebarTab === item.id" name="check" :size="12" class="opt-check" />
-          </button>
-        </div>
-      </div>
-
-      <div class="sidebar-header-tools">
-        <button
-          v-if="uiStore.sidebarTab === 'files'"
-          class="mini-tool"
-          title="打开项目文件夹…"
-          aria-label="打开项目文件夹"
-          @click.stop="openFolderDialog"
-        >
-          <Icon name="folder-plus" :size="14" />
-        </button>
-        <button
-          v-if="uiStore.sidebarTab === 'drafts'"
-          class="mini-tool"
-          title="新建文档"
-          aria-label="新建文档"
-          @click.stop="docsStore.createBlankDocument({ activate: true })"
-        >
-          <Icon name="plus" :size="14" />
-        </button>
-      </div>
+      <SpringSegmentedControl
+        :model-value="uiStore.sidebarTab"
+        :options="sidebarTabOptions"
+        size="sm"
+        block
+        @update:model-value="onSelectSidebarTab"
+      />
     </div>
 
     <!-- 内联新建/重命名输入框 -->
@@ -398,6 +374,18 @@ function formatTime(ms: number): string {
     <!-- 1. 多根目录项目树 -->
     <div v-if="uiStore.sidebarTab === 'files'" class="sidebar-body">
       <template v-if="workspace.roots.length > 0">
+        <div class="files-subbar">
+          <span class="subbar-label">工作区</span>
+          <button
+            class="mini-tool"
+            title="切换打开项目文件夹…"
+            aria-label="切换打开项目文件夹"
+            @click.stop="openFolderDialog"
+          >
+            <Icon name="folder-plus" :size="14" />
+          </button>
+        </div>
+
         <div v-for="root in workspace.roots" :key="root" class="workspace-root-block">
           <div class="tree-root-header" @contextmenu.prevent="openRootContext($event, root)">
             <button class="tree-root-btn" :title="root" @click="workspace.toggleDirectory(root)">
@@ -444,9 +432,31 @@ function formatTime(ms: number): string {
         </div>
       </template>
 
-      <div v-else class="sidebar-empty">
-        <p class="empty-hint">未打开项目文件夹</p>
-        <button class="btn-quiet" @click="openFolderDialog">打开文件夹…</button>
+      <div v-else class="sidebar-empty-wrap">
+        <div class="sidebar-empty">
+          <div class="empty-icon-badge">
+            <Icon name="folder" :size="18" class="root-folder-icon" />
+          </div>
+          <p class="empty-hint">未打开项目文件夹</p>
+          <button class="btn-primary empty-open-btn" @click="openFolderDialog">打开文件夹…</button>
+        </div>
+
+        <div v-if="recentEmptyFolders.length > 0" class="empty-recent-section">
+          <div class="list-heading">最近文件夹</div>
+          <button
+            v-for="folder in recentEmptyFolders"
+            :key="folder"
+            class="recent-folder-card"
+            :title="folder"
+            @click="openRecentFolder(folder)"
+          >
+            <Icon name="folder" :size="14" class="root-folder-icon" />
+            <div class="recent-folder-meta">
+              <span class="recent-folder-name">{{ basenameOf(folder) }}</span>
+              <span class="recent-folder-path">{{ dirnameOf(folder) }}</span>
+            </div>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -530,7 +540,7 @@ function formatTime(ms: number): string {
               </button>
               <button
                 v-if="workspace.replacePreview && workspace.replacePreview.files.length > 0"
-                class="btn-primary"
+                class="btn-primary tabular-nums"
                 :disabled="workspace.searching"
                 @click="executePreviewedReplace"
               >
@@ -541,11 +551,11 @@ function formatTime(ms: number): string {
 
           <div class="search-meta-line">
             <span v-if="workspace.searching" class="search-meta">处理中…</span>
-            <span v-else-if="workspace.replacePreview" class="search-meta">
+            <span v-else-if="workspace.replacePreview" class="search-meta tabular-nums">
               预览：{{ workspace.replacePreview.files.length }} 文件共
               {{ workspace.replacePreview.totalReplacements }} 处
             </span>
-            <span v-else-if="workspace.searchResult" class="search-meta">
+            <span v-else-if="workspace.searchResult" class="search-meta tabular-nums">
               {{ workspace.searchResult.totalMatches }} 处匹配{{
                 workspace.searchResult.truncated ? '+' : ''
               }}
@@ -567,7 +577,7 @@ function formatTime(ms: number): string {
             <div class="history-desc">
               <code>{{ item.query }}</code> → <code>{{ item.replaceWith || '（空）' }}</code>
             </div>
-            <div class="history-meta">
+            <div class="history-meta tabular-nums">
               {{ formatTime(item.createdAtMs) }} · {{ item.fileCount }} 文件 · {{ item.totalReplacements }} 处
             </div>
             <button
@@ -591,7 +601,7 @@ function formatTime(ms: number): string {
             <label class="replace-file-header">
               <input v-model="selectedReplaceFiles[file.path]" type="checkbox" />
               <span class="replace-rel" :title="file.relativePath">{{ file.relativePath }}</span>
-              <span class="replace-cnt">{{ file.replacementCount }}</span>
+              <span class="replace-cnt tabular-nums">{{ file.replacementCount }}</span>
             </label>
             <div v-for="ln in file.lines.slice(0, 6)" :key="ln.lineNumber" class="replace-diff-line">
               <div class="diff-before">- {{ ln.lineNumber }}: {{ ln.beforeLine }}</div>
@@ -616,7 +626,7 @@ function formatTime(ms: number): string {
               class="search-match-row"
               @click="jumpToSearchMatch(group.path, m.lineNumber, m.column)"
             >
-              <span class="match-ln">{{ m.lineNumber }}</span>
+              <span class="match-ln tabular-nums">{{ m.lineNumber }}</span>
               <span class="match-text">{{ m.lineText }}</span>
             </button>
           </div>
@@ -637,7 +647,7 @@ function formatTime(ms: number): string {
           :key="folder"
           class="list-row"
           :title="folder"
-          @click="workspace.openFolder(folder); uiStore.sidebarTab = 'files'"
+          @click="openRecentFolder(folder)"
         >
           <Icon name="folder" :size="13" class="root-folder-icon" />
           <span class="list-row-text">{{ basenameOf(folder) }}</span>
@@ -662,11 +672,32 @@ function formatTime(ms: number): string {
       </div>
     </div>
 
-    <!-- 4. 未保存草稿（每条最多两行：主行单行标题，副行相对时间+格式短标；预览悬停查看，删除收进更多菜单） -->
+    <!-- 4. 未保存草稿（顶部实时筛选 + 一键新建空白笔记；时间与字数等宽数字防抖动） -->
     <div v-else class="sidebar-body list-panel">
-      <template v-if="docsStore.savedDraftSummaries.length">
+      <div class="drafts-toolbar">
+        <div class="draft-search-box">
+          <Icon name="search" :size="13" class="draft-search-icon" />
+          <input
+            v-model="draftFilter"
+            type="search"
+            class="draft-filter-input"
+            placeholder="筛选草稿…"
+            aria-label="筛选草稿"
+          />
+        </div>
+        <button
+          class="icon-btn draft-new-btn"
+          title="新建空白笔记"
+          aria-label="新建空白笔记"
+          @click.stop="docsStore.createBlankDocument({ activate: true })"
+        >
+          <Icon name="plus" :size="14" />
+        </button>
+      </div>
+
+      <template v-if="filteredDrafts.length">
         <div
-          v-for="draft in docsStore.savedDraftSummaries"
+          v-for="draft in filteredDrafts"
           :key="draft.docId"
           class="draft-row"
           :class="{ active: docsStore.activeDocId === draft.docId }"
@@ -675,8 +706,11 @@ function formatTime(ms: number): string {
           <button class="draft-open" @click="docsStore.restoreDraftById(draft.docId)">
             <div class="draft-title">{{ draft.title || '未命名' }}</div>
             <div class="draft-meta-line">
-              <span class="draft-time">{{ formatRelativeTime(draft.updatedAtMs) }}</span>
-              <span class="draft-type">{{ getShortTypeBadge(draft.title, draft.languageId) }}</span>
+              <span class="draft-time tabular-nums">{{ formatRelativeTime(draft.updatedAtMs) }}</span>
+              <span class="draft-meta-right">
+                <span class="draft-chars tabular-nums">{{ draft.charCount }} 字</span>
+                <span class="draft-type">{{ getShortTypeBadge(draft.title, draft.languageId) }}</span>
+              </span>
             </div>
           </button>
           <button
@@ -689,29 +723,40 @@ function formatTime(ms: number): string {
           </button>
         </div>
       </template>
+
+      <div v-else-if="docsStore.savedDraftSummaries.length > 0" class="sidebar-empty">
+        <p class="empty-hint">未找到匹配的草稿</p>
+        <button class="btn-quiet" @click="draftFilter = ''">清空筛选</button>
+      </div>
+
       <div v-else class="sidebar-empty">
         <p class="empty-hint">暂无保留中的草稿</p>
+        <button class="btn-quiet" @click="docsStore.createBlankDocument({ activate: true })">
+          新建空白笔记
+        </button>
       </div>
     </div>
 
     <!-- 草稿更多菜单 -->
-    <div
-      v-if="draftMoreMenu"
-      class="tree-context-menu draft-context-menu"
-      :style="{ left: draftMoreMenu.x + 'px', top: draftMoreMenu.y + 'px' }"
-      @click.stop
-    >
-      <button
-        class="menu-row"
-        @click="docsStore.restoreDraftById(draftMoreMenu.draft.docId); draftMoreMenu = null"
+    <Transition name="glass-pop">
+      <div
+        v-if="draftMoreMenu"
+        class="glass-popover tree-context-menu draft-context-menu"
+        :style="{ left: draftMoreMenu.x + 'px', top: draftMoreMenu.y + 'px' }"
+        @click.stop
       >
-        打开草稿
-      </button>
-      <div class="menu-divider" />
-      <button class="menu-row danger" @click="confirmDiscardDraft(draftMoreMenu.draft)">
-        删除草稿…
-      </button>
-    </div>
+        <button
+          class="menu-row"
+          @click="docsStore.restoreDraftById(draftMoreMenu.draft.docId); draftMoreMenu = null"
+        >
+          打开草稿
+        </button>
+        <div class="menu-divider" />
+        <button class="menu-row danger" @click="confirmDiscardDraft(draftMoreMenu.draft)">
+          删除草稿…
+        </button>
+      </div>
+    </Transition>
 
     <!-- 右侧拖拽调宽热区 -->
     <div
@@ -722,161 +767,83 @@ function formatTime(ms: number): string {
     />
 
     <!-- 树节点右键菜单 -->
-    <div
-      v-if="treeContext"
-      class="tree-context-menu"
-      :style="{ left: treeContext.x + 'px', top: treeContext.y + 'px' }"
-      @click.stop
-    >
-      <button class="menu-row" @click="startInlineAction('new_file', treeContext.entry)">
-        在此新建文件…
-      </button>
-      <button class="menu-row" @click="startInlineAction('new_folder', treeContext.entry)">
-        新建文件夹…
-      </button>
-      <div class="menu-divider" />
-      <button
-        v-if="!treeContext.isRoot"
-        class="menu-row"
-        @click="startInlineAction('rename', treeContext.entry)"
+    <Transition name="glass-pop">
+      <div
+        v-if="treeContext"
+        class="glass-popover tree-context-menu"
+        :style="{ left: treeContext.x + 'px', top: treeContext.y + 'px' }"
+        @click.stop
       >
-        重命名…
-      </button>
-      <button class="menu-row" @click="revealEntry(treeContext.entry)">
-        在 {{ settingsStore.env.fileManagerName }} 中显示
-      </button>
-      <template v-if="treeContext.isRoot">
+        <button class="menu-row" @click="startInlineAction('new_file', treeContext.entry)">
+          在此新建文件…
+        </button>
+        <button class="menu-row" @click="startInlineAction('new_folder', treeContext.entry)">
+          新建文件夹…
+        </button>
         <div class="menu-divider" />
         <button
-          class="menu-row danger"
-          @click="workspace.removeFolder(treeContext.entry.path); treeContext = null"
+          v-if="!treeContext.isRoot"
+          class="menu-row"
+          @click="startInlineAction('rename', treeContext.entry)"
         >
-          从工作区移除此文件夹
+          重命名…
         </button>
-      </template>
-      <template v-else>
-        <div class="menu-divider" />
-        <button class="menu-row danger" @click="deleteEntry(treeContext.entry)">删除…</button>
-      </template>
-    </div>
+        <button class="menu-row" @click="revealEntry(treeContext.entry)">
+          在 {{ settingsStore.env.fileManagerName }} 中显示
+        </button>
+        <template v-if="treeContext.isRoot">
+          <div class="menu-divider" />
+          <button
+            class="menu-row danger"
+            @click="workspace.removeFolder(treeContext.entry.path); treeContext = null"
+          >
+            从工作区移除此文件夹
+          </button>
+        </template>
+        <template v-else>
+          <div class="menu-divider" />
+          <button class="menu-row danger" @click="deleteEntry(treeContext.entry)">删除…</button>
+        </template>
+      </div>
+    </Transition>
   </aside>
 </template>
 
 <style scoped>
 .sidebar {
   width: var(--sidebar-width);
-  min-width: 200px;
-  max-width: 340px;
+  min-width: 224px;
+  max-width: 360px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg-sidebar);
-  border-right: 1px solid var(--border-hairline);
-  height: 100%;
+  margin: 8px 0 8px 8px;
+  height: calc(100% - 16px);
+  border-radius: var(--radius-shell, 14px);
+  background-color: var(--glass-bg-sidebar, var(--glass-bg, var(--bg-sidebar)));
   overflow: hidden;
   position: relative;
+  z-index: 15;
 }
 
 .sidebar-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  height: 36px;
-  padding: 0 8px 0 10px;
+  padding: 8px 8px 7px;
   border-bottom: 1px solid var(--border-hairline);
   flex-shrink: 0;
 }
 
-.section-picker-anchor {
-  position: relative;
-}
-
-.section-picker-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 7px;
-  border-radius: 6px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.section-picker-btn:hover {
-  background: var(--bg-hover);
-}
-
-.section-count {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-muted);
-}
-
-.section-chev {
-  color: var(--text-muted);
-}
-
-.section-dropdown {
-  position: absolute;
-  top: 30px;
-  left: 0;
-  min-width: 150px;
-  padding: 4px;
-  border-radius: 9px;
-  background: var(--bg-popover);
-  border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-popover);
-  backdrop-filter: blur(18px);
-  z-index: 210;
-}
-
-.section-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 9px;
-  border-radius: 6px;
-  font-size: 12.5px;
-  color: var(--text-primary);
-  text-align: left;
-}
-
-.section-option:hover {
-  background: var(--accent);
-  color: var(--text-on-accent);
-}
-
-.section-option:hover .opt-count,
-.section-option:hover .opt-check {
-  color: rgba(255, 255, 255, 0.88);
-}
-
-.opt-count {
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.opt-check {
-  margin-left: auto;
-  color: var(--accent);
-}
-
-.sidebar-header-tools {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
 .sidebar-resizer {
   position: absolute;
-  top: 0;
+  top: 10px;
   right: 0;
-  bottom: 0;
-  width: 4px;
+  bottom: 10px;
+  width: 5px;
+  border-radius: 999px;
   cursor: col-resize;
   z-index: 30;
+  transition: background-color 140ms ease;
 }
 
 .sidebar-resizer:hover,
@@ -890,6 +857,20 @@ function formatTime(ms: number): string {
   padding: 6px 0;
 }
 
+.files-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 10px 6px 12px;
+}
+
+.subbar-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
 .workspace-root-block {
   margin-bottom: 8px;
 }
@@ -900,13 +881,14 @@ function formatTime(ms: number): string {
 
 .full-btn {
   width: 100%;
+  border-radius: var(--radius-item, 8px);
 }
 
 .tree-root-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 8px 4px 6px;
+  padding: 2px 8px 4px 8px;
 }
 
 .tree-root-btn {
@@ -941,8 +923,9 @@ function formatTime(ms: number): string {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 5px;
+  border-radius: 6px;
   color: var(--text-secondary);
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .mini-tool:hover {
@@ -950,13 +933,33 @@ function formatTime(ms: number): string {
   color: var(--text-primary);
 }
 
+.sidebar-empty-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .sidebar-empty {
-  padding: 28px 16px;
+  padding: 26px 16px 18px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
+}
+
+.empty-icon-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+}
+
+.empty-open-btn {
+  border-radius: var(--radius-item, 8px);
 }
 
 .empty-hint {
@@ -965,10 +968,61 @@ function formatTime(ms: number): string {
   color: var(--text-muted);
 }
 
+.empty-recent-section {
+  padding: 6px 8px 12px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.recent-folder-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: var(--radius-item, 8px);
+  text-align: left;
+  transition: background-color 120ms ease, transform 120ms var(--ease-apple-out);
+}
+
+.recent-folder-card:hover {
+  background: var(--bg-hover);
+}
+
+.recent-folder-card:active {
+  transform: scale(0.98);
+}
+
+.recent-folder-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.recent-folder-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-folder-path {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .inline-form {
   margin: 8px;
   padding: 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-item, 8px);
   background: var(--bg-card);
   border: 1px solid var(--border-control);
   display: flex;
@@ -1012,10 +1066,11 @@ function formatTime(ms: number): string {
 
 .flag-btn {
   padding: 2px 7px;
-  border-radius: 5px;
+  border-radius: 6px;
   font-size: 11px;
   border: 1px solid var(--border-control);
   color: var(--text-secondary);
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 .flag-btn.active {
@@ -1049,7 +1104,7 @@ function formatTime(ms: number): string {
 .history-drawer {
   margin: 0 8px 8px;
   padding: 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-item, 8px);
   background: var(--bg-card);
   border: 1px solid var(--border-hairline);
   display: flex;
@@ -1065,8 +1120,8 @@ function formatTime(ms: number): string {
 
 .history-card {
   padding: 6px 8px;
-  border-radius: 6px;
-  background: var(--bg-sidebar);
+  border-radius: var(--radius-item, 8px);
+  background: var(--bg-hover);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1096,7 +1151,7 @@ function formatTime(ms: number): string {
 .replace-file-card {
   margin: 4px 8px 8px;
   padding: 6px 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-item, 8px);
   background: var(--bg-card);
   border: 1px solid var(--border-hairline);
 }
@@ -1165,12 +1220,15 @@ function formatTime(ms: number): string {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  width: 100%;
-  padding: 3px 10px;
+  width: calc(100% - 12px);
+  margin: 1px 6px;
+  padding: 3px 8px;
+  border-radius: var(--radius-item, 8px);
   text-align: left;
   font-size: 11.5px;
   font-family: var(--font-mono);
   color: var(--text-primary);
+  transition: background-color 110ms ease;
 }
 
 .search-match-row:hover {
@@ -1207,11 +1265,12 @@ function formatTime(ms: number): string {
   gap: 7px;
   width: calc(100% - 12px);
   margin: 1px 6px;
-  padding: 5px 8px;
-  border-radius: 6px;
+  padding: 6px 9px;
+  border-radius: var(--radius-item, 8px);
   font-size: 12.5px;
   color: var(--text-primary);
   text-align: left;
+  transition: background-color 110ms ease;
 }
 
 .list-row:hover {
@@ -1224,15 +1283,54 @@ function formatTime(ms: number): string {
   white-space: nowrap;
 }
 
+.drafts-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 8px;
+}
+
+.draft-search-box {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.draft-search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.draft-filter-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px 0 26px;
+  border-radius: var(--radius-item, 8px);
+  font-size: 12px;
+}
+
+.draft-new-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-item, 8px);
+  border: 1px solid var(--border-control);
+  background: var(--bg-control);
+  flex-shrink: 0;
+}
+
 .draft-row {
   position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 1px 6px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  transition: background-color 0.1s ease;
+  margin: 2px 6px;
+  padding: 7px 9px;
+  border-radius: var(--radius-item, 8px);
+  transition: background-color 120ms ease;
 }
 
 .draft-row:hover {
@@ -1263,7 +1361,7 @@ function formatTime(ms: number): string {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 11px;
   color: var(--text-muted);
 }
@@ -1272,6 +1370,18 @@ function formatTime(ms: number): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.draft-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.draft-chars {
+  font-size: 10.5px;
+  color: var(--text-muted);
 }
 
 .draft-type {
@@ -1284,19 +1394,19 @@ function formatTime(ms: number): string {
 
 .draft-more {
   position: absolute;
-  top: 5px;
+  top: 6px;
   right: 6px;
   width: 22px;
   height: 22px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 5px;
+  border-radius: 6px;
   color: var(--text-muted);
   background: transparent;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.12s ease, background-color 0.12s ease;
+  transition: opacity 120ms ease, background-color 120ms ease;
 }
 
 .draft-row:hover .draft-more,
@@ -1311,29 +1421,27 @@ function formatTime(ms: number): string {
 }
 
 .draft-context-menu {
-  min-width: 132px;
+  min-width: 136px;
 }
 
 .tree-context-menu {
   position: fixed;
-  min-width: 184px;
+  min-width: 188px;
   padding: 5px;
-  border-radius: 10px;
-  background: var(--bg-popover);
-  border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-popover);
-  backdrop-filter: blur(18px);
+  border-radius: var(--radius-panel, 12px);
+  transform-origin: top left;
   z-index: 200;
 }
 
 .menu-row {
   display: flex;
   width: 100%;
-  padding: 6px 10px;
-  border-radius: 6px;
+  padding: 6px 9px;
+  border-radius: var(--radius-item, 8px);
   font-size: 12.5px;
   text-align: left;
   color: var(--text-primary);
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
 .menu-row:hover {

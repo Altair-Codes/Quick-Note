@@ -1,30 +1,42 @@
+<script lang="ts">
+export type IconName =
+  | 'sidebar'
+  | 'new-doc'
+  | 'file'
+  | 'folder'
+  | 'folder-open'
+  | 'search'
+  | 'split'
+  | 'more'
+  | 'ellipsis'
+  | 'plus'
+  | 'close'
+  | 'chevron-down'
+  | 'chevron-right'
+  | 'check'
+  | 'git-branch'
+  | 'settings'
+  | 'folder-plus'
+  | 'sliders'
+  | 'palette'
+  | 'keyboard'
+  | 'warning'
+  | 'pin'
+  | 'minimize'
+  | 'maximize'
+  | 'sun'
+  | 'moon'
+  | 'preview'
+  | 'wrap'
+  | 'hash'
+  | 'drafts'
+  | 'clock'
+  | 'sparkles'
+</script>
+
 <script setup lang="ts">
 defineProps<{
-  name:
-    | 'sidebar'
-    | 'new-doc'
-    | 'file'
-    | 'folder'
-    | 'folder-open'
-    | 'search'
-    | 'split'
-    | 'more'
-    | 'ellipsis'
-    | 'plus'
-    | 'close'
-    | 'chevron-down'
-    | 'chevron-right'
-    | 'check'
-    | 'git-branch'
-    | 'settings'
-    | 'folder-plus'
-    | 'sliders'
-    | 'palette'
-    | 'keyboard'
-    | 'warning'
-    | 'pin'
-    | 'minimize'
-    | 'maximize'
+  name: IconName
   size?: number
 }>()
 </script>
@@ -171,6 +183,50 @@ defineProps<{
 
     <template v-else-if="name === 'maximize'">
       <rect x="4" y="4" width="10" height="10" rx="1.2" />
+    </template>
+
+    <template v-else-if="name === 'sun'">
+      <circle cx="9" cy="9" r="3.1" />
+      <path d="M9 2.2v1.5M9 14.3v1.5M2.2 9h1.5M14.3 9h1.5M4.2 4.2l1.1 1.1M12.7 12.7l1.1 1.1M13.8 4.2l-1.1 1.1M5.3 12.7l-1.1 1.1" />
+    </template>
+
+    <template v-else-if="name === 'moon'">
+      <path d="M14.4 10.6A5.6 5.6 0 0 1 7.4 3.6a5.8 5.8 0 1 0 7 7Z" />
+    </template>
+
+    <template v-else-if="name === 'preview'">
+      <path d="M2.2 9s2.6-4.4 6.8-4.4S15.8 9 15.8 9s-2.6 4.4-6.8 4.4S2.2 9 2.2 9Z" />
+      <circle cx="9" cy="9" r="2.1" />
+    </template>
+
+    <template v-else-if="name === 'wrap'">
+      <path d="M2.8 4.8h12.4" />
+      <path d="M2.8 9h9.4a2.4 2.4 0 0 1 0 4.8H9.2" />
+      <polyline points="11.1 11.9 9.1 13.8 11.1 15.7" />
+      <path d="M2.8 13.2h3.4" />
+    </template>
+
+    <template v-else-if="name === 'hash'">
+      <line x1="6.8" y1="3.2" x2="5.4" y2="14.8" />
+      <line x1="12.6" y1="3.2" x2="11.2" y2="14.8" />
+      <line x1="3.2" y1="6.8" x2="15" y2="6.8" />
+      <line x1="3" y1="11.2" x2="14.8" y2="11.2" />
+    </template>
+
+    <template v-else-if="name === 'drafts'">
+      <rect x="3" y="4.2" width="12" height="10.8" rx="2.1" />
+      <path d="M3 10.5h3.3l1.2 1.7h3l1.2-1.7H15" />
+      <line x1="6.2" y1="7.5" x2="11.8" y2="7.5" />
+    </template>
+
+    <template v-else-if="name === 'clock'">
+      <circle cx="9" cy="9" r="6.2" />
+      <polyline points="9 5.5 9 9.2 11.6 10.8" />
+    </template>
+
+    <template v-else-if="name === 'sparkles'">
+      <path d="M9.6 2.5 10.8 6l3.5 1.2-3.5 1.2-1.2 3.5-1.2-3.5L4.9 7.2 8.4 6l1.2-3.5Z" />
+      <path d="M4.2 11.6 4.8 13.2l1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6.6-1.6Z" />
     </template>
   </svg>
 </template>

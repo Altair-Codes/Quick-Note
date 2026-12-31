@@ -768,21 +768,22 @@ async function switchEncodingToUtf8AndRetry(): Promise<void> {
 </script>
 
 <template>
-  <div
-    v-if="sheet"
-    class="sheet-backdrop"
-    @keydown="onSheetKeydown"
-    @compositionstart.capture="imeComposing = true"
-    @compositionend.capture="imeComposing = false"
-  >
+  <Transition name="glass-modal">
     <div
-      ref="cardRef"
-      class="sheet-card"
-      role="dialog"
-      aria-modal="true"
-      :aria-label="sheetTitle"
-      @click="formatMenuOpen = false"
+      v-if="sheet"
+      class="sheet-backdrop"
+      @keydown="onSheetKeydown"
+      @compositionstart.capture="imeComposing = true"
+      @compositionend.capture="imeComposing = false"
     >
+      <div
+        ref="cardRef"
+        class="sheet-card glass-popover"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="sheetTitle"
+        @click="formatMenuOpen = false"
+      >
       <header class="sheet-header">
         <h2 class="sheet-title">{{ sheetTitle }}</h2>
         <span v-if="sheet.mode === 'save_copy'" class="sheet-badge">不影响当前标签</span>
@@ -886,12 +887,13 @@ async function switchEncodingToUtf8AndRetry(): Promise<void> {
             </div>
 
             <!-- 展开的可搜索格式列表 -->
-            <div
-              v-if="formatMenuOpen"
-              class="format-dropdown"
-              :class="{ upward: formatDropdownUpward }"
-              @keydown="onFormatMenuKeydown"
-            >
+            <Transition :name="formatDropdownUpward ? 'glass-pop-up' : 'glass-pop'">
+              <div
+                v-if="formatMenuOpen"
+                class="format-dropdown glass-popover"
+                :class="{ upward: formatDropdownUpward }"
+                @keydown="onFormatMenuKeydown"
+              >
               <div class="format-search-wrap">
                 <Icon name="search" :size="13" class="search-icon" />
                 <input
@@ -1029,7 +1031,8 @@ async function switchEncodingToUtf8AndRetry(): Promise<void> {
                   <span class="opt-ext">原样</span>
                 </button>
               </div>
-            </div>
+              </div>
+            </Transition>
           </div>
         </div>
 
@@ -1147,8 +1150,9 @@ async function switchEncodingToUtf8AndRetry(): Promise<void> {
           {{ submitting ? '正在保存…' : sheet.mode === 'save_copy' ? '保存副本' : '保存' }}
         </button>
       </footer>
+      </div>
     </div>
-  </div>
+  </Transition>
 </template>
 
 <style scoped>
@@ -1168,11 +1172,12 @@ async function switchEncodingToUtf8AndRetry(): Promise<void> {
   max-height: calc(100vh - 32px);
   display: flex;
   flex-direction: column;
-  border-radius: 13px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-dialog);
+  border-radius: var(--radius-shell, 14px);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    var(--shadow-dialog);
   padding: 16px 20px 14px;
+  transform-origin: top center;
 }
 
 .sheet-header {
@@ -1374,11 +1379,8 @@ async function switchEncodingToUtf8AndRetry(): Promise<void> {
   top: 34px;
   left: 0;
   right: 0;
-  border-radius: 10px;
-  background: var(--bg-popover);
-  border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-popover);
-  backdrop-filter: blur(18px);
+  border-radius: var(--radius-panel, 12px);
+  transform-origin: top center;
   z-index: 460;
   overflow: hidden;
 }
@@ -1386,6 +1388,7 @@ async function switchEncodingToUtf8AndRetry(): Promise<void> {
 .format-dropdown.upward {
   top: auto;
   bottom: 34px;
+  transform-origin: bottom center;
 }
 
 .format-search-wrap {
@@ -1423,7 +1426,7 @@ async function switchEncodingToUtf8AndRetry(): Promise<void> {
 .format-sticky-footer {
   padding: 5px;
   border-top: 1px solid var(--border-hairline);
-  background: var(--bg-popover);
+  background: transparent;
 }
 
 .format-group-title {
@@ -1439,10 +1442,11 @@ async function switchEncodingToUtf8AndRetry(): Promise<void> {
   gap: 6px;
   width: 100%;
   padding: 5px 8px;
-  border-radius: 6px;
+  border-radius: 7px;
   font-size: 12.5px;
   color: var(--text-primary);
   text-align: left;
+  transition: background-color 110ms ease, color 110ms ease;
 }
 
 .format-option.highlighted {
@@ -1528,8 +1532,8 @@ async function switchEncodingToUtf8AndRetry(): Promise<void> {
   gap: 12px;
   flex-wrap: wrap;
   padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--bg-statusbar);
+  border-radius: var(--radius-item, 8px);
+  background: var(--bg-hover);
   border: 1px solid var(--border-hairline);
 }
 
@@ -1557,8 +1561,8 @@ async function switchEncodingToUtf8AndRetry(): Promise<void> {
 .preview-line {
   margin-top: 2px;
   padding: 7px 10px;
-  border-radius: 7px;
-  background: var(--bg-statusbar);
+  border-radius: var(--radius-item, 8px);
+  background: var(--bg-hover);
   display: flex;
   align-items: baseline;
   gap: 7px;
@@ -1658,6 +1662,12 @@ async function switchEncodingToUtf8AndRetry(): Promise<void> {
   }
   .more-section {
     padding-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .format-option {
+    transition: none;
   }
 }
 </style>

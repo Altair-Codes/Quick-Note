@@ -146,124 +146,138 @@ async function resolveMigrationConflict(action: ConflictMigrationAction): Promis
 
 <template>
   <!-- 关标签四选一 -->
-  <div v-if="uiStore.closePrompt" class="modal-backdrop">
-    <div class="modal-card">
-      <h3 class="modal-title">关闭“{{ uiStore.closePrompt.title }}”前如何处理改动？</h3>
-      <p class="modal-desc">
-        {{
-          settingsStore.settings.keepDrafts
-            ? '选择“保留草稿”可在应用私有目录保留当前修改以便后续恢复；选择“放弃”将清除对应恢复记录。'
-            : '当前已关闭本地草稿保留，关闭前请选择正式保存或放弃本次修改。'
-        }}
-      </p>
-      <div class="modal-actions">
-        <button class="btn-danger" @click="handleCloseChoice('discard')">放弃</button>
-        <div class="spacer" />
-        <button class="btn-quiet" @click="handleCloseChoice('cancel')">取消</button>
-        <button
-          v-if="settingsStore.settings.keepDrafts"
-          class="btn-quiet"
-          @click="handleCloseChoice('keep_draft')"
-        >
-          保留草稿
-        </button>
-        <button class="btn-primary" @click="handleCloseChoice('save')">保存</button>
+  <Transition name="glass-modal">
+    <div v-if="uiStore.closePrompt" class="modal-backdrop">
+      <div class="modal-card glass-popover">
+        <h3 class="modal-title">关闭“{{ uiStore.closePrompt.title }}”前如何处理改动？</h3>
+        <p class="modal-desc">
+          {{
+            settingsStore.settings.keepDrafts
+              ? '选择“保留草稿”可在应用私有目录保留当前修改以便后续恢复；选择“放弃”将清除对应恢复记录。'
+              : '当前已关闭本地草稿保留，关闭前请选择正式保存或放弃本次修改。'
+          }}
+        </p>
+        <div class="modal-actions">
+          <button class="btn-danger" @click="handleCloseChoice('discard')">放弃</button>
+          <div class="spacer" />
+          <button class="btn-quiet" @click="handleCloseChoice('cancel')">取消</button>
+          <button
+            v-if="settingsStore.settings.keepDrafts"
+            class="btn-quiet"
+            @click="handleCloseChoice('keep_draft')"
+          >
+            保留草稿
+          </button>
+          <button class="btn-primary" @click="handleCloseChoice('save')">保存</button>
+        </div>
       </div>
     </div>
-  </div>
+  </Transition>
 
   <!-- 保存失败恢复对话框 -->
-  <div v-if="uiStore.saveErrorPrompt" class="modal-backdrop">
-    <div class="modal-card">
-      <h3 class="modal-title">保存未完成</h3>
-      <p class="modal-desc">{{ uiStore.saveErrorPrompt.message }}</p>
-      <p class="modal-note">原文件内容未被破坏，当前编辑内容已保留在编辑区与草稿中。</p>
-      <div class="modal-actions">
-        <button class="btn-quiet" @click="uiStore.saveErrorPrompt = null">取消</button>
-        <button
-          v-if="uiStore.saveErrorPrompt.code === 'encoding_unrepresentable'"
-          class="btn-primary"
-          @click="convertToUtf8AndSave"
-        >
-          转为 UTF-8 并保存
-        </button>
-        <button v-else class="btn-quiet" @click="retrySave">重试</button>
-        <button class="btn-primary" @click="saveToOtherLocation">另选位置…</button>
+  <Transition name="glass-modal">
+    <div v-if="uiStore.saveErrorPrompt" class="modal-backdrop">
+      <div class="modal-card glass-popover">
+        <h3 class="modal-title">保存未完成</h3>
+        <p class="modal-desc">{{ uiStore.saveErrorPrompt.message }}</p>
+        <p class="modal-note">原文件内容未被破坏，当前编辑内容已保留在编辑区与草稿中。</p>
+        <div class="modal-actions">
+          <button class="btn-quiet" @click="uiStore.saveErrorPrompt = null">取消</button>
+          <button
+            v-if="uiStore.saveErrorPrompt.code === 'encoding_unrepresentable'"
+            class="btn-primary"
+            @click="convertToUtf8AndSave"
+          >
+            转为 UTF-8 并保存
+          </button>
+          <button v-else class="btn-quiet" @click="retrySave">重试</button>
+          <button class="btn-primary" @click="saveToOtherLocation">另选位置…</button>
+        </div>
       </div>
     </div>
-  </div>
+  </Transition>
 
   <!-- 办公文档 / 二进制 PLIST / 二进制文件拦截弹窗 -->
-  <div v-if="uiStore.unsupportedFilePrompt" class="modal-backdrop">
-    <div class="modal-card">
-      <h3 class="modal-title">此格式暂不支持直接编辑</h3>
-      <p class="modal-desc">{{ uiStore.unsupportedFilePrompt.reason }}</p>
-      <p class="modal-note">目标文件：{{ uiStore.unsupportedFilePrompt.path }}</p>
-      <div class="modal-actions">
-        <button class="btn-quiet" @click="uiStore.unsupportedFilePrompt = null">取消</button>
-        <button class="btn-primary" @click="openUnsupportedWithSystem">使用系统应用打开</button>
+  <Transition name="glass-modal">
+    <div v-if="uiStore.unsupportedFilePrompt" class="modal-backdrop">
+      <div class="modal-card glass-popover">
+        <h3 class="modal-title">此格式暂不支持直接编辑</h3>
+        <p class="modal-desc">{{ uiStore.unsupportedFilePrompt.reason }}</p>
+        <p class="modal-note">目标文件：{{ uiStore.unsupportedFilePrompt.path }}</p>
+        <div class="modal-actions">
+          <button class="btn-quiet" @click="uiStore.unsupportedFilePrompt = null">取消</button>
+          <button class="btn-primary" @click="openUnsupportedWithSystem">使用系统应用打开</button>
+        </div>
       </div>
     </div>
-  </div>
+  </Transition>
 
   <!-- 关闭草稿保留后的退出未保存拦截 -->
-  <div v-if="uiStore.exitUnsavedPrompt" class="modal-backdrop">
-    <div class="modal-card">
-      <h3 class="modal-title">仍有 {{ uiStore.exitUnsavedPrompt.unsavedCount }} 篇未保存文档</h3>
-      <p class="modal-desc">
-        当前已关闭本地草稿自动保留，直接退出将丢失尚未保存的修改。是否先保存后再退出？
-      </p>
-      <div class="modal-actions">
-        <button class="btn-danger" @click="handleExitUnsavedChoice('discard_exit')">放弃并退出</button>
-        <div class="spacer" />
-        <button class="btn-quiet" @click="handleExitUnsavedChoice('cancel')">取消</button>
-        <button class="btn-primary" @click="handleExitUnsavedChoice('save')">逐篇保存…</button>
+  <Transition name="glass-modal">
+    <div v-if="uiStore.exitUnsavedPrompt" class="modal-backdrop">
+      <div class="modal-card glass-popover">
+        <h3 class="modal-title tabular-nums">
+          仍有 {{ uiStore.exitUnsavedPrompt.unsavedCount }} 篇未保存文档
+        </h3>
+        <p class="modal-desc">
+          当前已关闭本地草稿自动保留，直接退出将丢失尚未保存的修改。是否先保存后再退出？
+        </p>
+        <div class="modal-actions">
+          <button class="btn-danger" @click="handleExitUnsavedChoice('discard_exit')">放弃并退出</button>
+          <div class="spacer" />
+          <button class="btn-quiet" @click="handleExitUnsavedChoice('cancel')">取消</button>
+          <button class="btn-primary" @click="handleExitUnsavedChoice('save')">逐篇保存…</button>
+        </div>
       </div>
     </div>
-  </div>
+  </Transition>
 
   <!-- 退出前草稿刷新失败 -->
-  <div v-if="uiStore.exitFlushFailedPrompt" class="modal-backdrop">
-    <div class="modal-card">
-      <h3 class="modal-title">退出前保存恢复草稿失败</h3>
-      <p class="modal-desc">
-        无法将部分未保存文档写入本地恢复快照，直接退出可能会导致未保存改动丢失。
-      </p>
-      <div class="modal-actions">
-        <button class="btn-danger" @click="forceExitAnyway">仍然退出</button>
-        <div class="spacer" />
-        <button class="btn-quiet" @click="uiStore.exitFlushFailedPrompt = false">取消退出</button>
-        <button class="btn-primary" @click="manualSaveOnExitFailure">手动另存…</button>
+  <Transition name="glass-modal">
+    <div v-if="uiStore.exitFlushFailedPrompt" class="modal-backdrop">
+      <div class="modal-card glass-popover">
+        <h3 class="modal-title">退出前保存恢复草稿失败</h3>
+        <p class="modal-desc">
+          无法将部分未保存文档写入本地恢复快照，直接退出可能会导致未保存改动丢失。
+        </p>
+        <div class="modal-actions">
+          <button class="btn-danger" @click="forceExitAnyway">仍然退出</button>
+          <div class="spacer" />
+          <button class="btn-quiet" @click="uiStore.exitFlushFailedPrompt = false">取消退出</button>
+          <button class="btn-primary" @click="manualSaveOnExitFailure">手动另存…</button>
+        </div>
       </div>
     </div>
-  </div>
+  </Transition>
 
   <!-- 新旧 Bundle ID 双目录并存时的受控数据导入提示 -->
-  <div v-if="uiStore.migrationConflict" class="modal-backdrop">
-    <div class="modal-card wide">
-      <h3 class="modal-title">检测到旧版本数据目录</h3>
-      <p class="modal-desc">
-        {{ uiStore.migrationConflict.message }}
-      </p>
-      <p v-if="uiStore.migrationConflict.conflictSource" class="modal-note">
-        来源：{{ uiStore.migrationConflict.conflictSource.bundleId }}（含
-        {{ uiStore.migrationConflict.conflictSource.draftCount }} 份草稿
-        {{ uiStore.migrationConflict.conflictSource.hasSettings ? '、旧设置' : '' }}
-        {{ uiStore.migrationConflict.conflictSource.hasSession ? '、会话记录' : '' }}）
-      </p>
-      <div class="modal-actions">
-        <button class="btn-quiet" @click="resolveMigrationConflict('keep_new')">
-          保留当前新数据
-        </button>
-        <button class="btn-quiet" @click="resolveMigrationConflict('import_drafts_only')">
-          仅补入缺失草稿
-        </button>
-        <button class="btn-primary" @click="resolveMigrationConflict('import_overwrite')">
-          备份并导入旧配置与草稿
-        </button>
+  <Transition name="glass-modal">
+    <div v-if="uiStore.migrationConflict" class="modal-backdrop">
+      <div class="modal-card wide glass-popover">
+        <h3 class="modal-title">检测到旧版本数据目录</h3>
+        <p class="modal-desc">
+          {{ uiStore.migrationConflict.message }}
+        </p>
+        <p v-if="uiStore.migrationConflict.conflictSource" class="modal-note tabular-nums">
+          来源：{{ uiStore.migrationConflict.conflictSource.bundleId }}（含
+          {{ uiStore.migrationConflict.conflictSource.draftCount }} 份草稿
+          {{ uiStore.migrationConflict.conflictSource.hasSettings ? '、旧设置' : '' }}
+          {{ uiStore.migrationConflict.conflictSource.hasSession ? '、会话记录' : '' }}）
+        </p>
+        <div class="modal-actions">
+          <button class="btn-quiet" @click="resolveMigrationConflict('keep_new')">
+            保留当前新数据
+          </button>
+          <button class="btn-quiet" @click="resolveMigrationConflict('import_drafts_only')">
+            仅补入缺失草稿
+          </button>
+          <button class="btn-primary" @click="resolveMigrationConflict('import_overwrite')">
+            备份并导入旧配置与草稿
+          </button>
+        </div>
       </div>
     </div>
-  </div>
+  </Transition>
 </template>
 
 <style scoped>
@@ -280,10 +294,11 @@ async function resolveMigrationConflict(action: ConflictMigrationAction): Promis
 .modal-card {
   width: min(440px, calc(100vw - 32px));
   padding: 18px 20px;
-  border-radius: 13px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-dialog);
+  border-radius: var(--radius-shell, 14px);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    var(--shadow-dialog);
+  transform-origin: center center;
 }
 
 .modal-card.wide {

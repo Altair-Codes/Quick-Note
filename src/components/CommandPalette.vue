@@ -340,51 +340,53 @@ function onKeydown(ev: KeyboardEvent): void {
 </script>
 
 <template>
-  <div v-if="uiStore.paletteMode" class="palette-backdrop" @mousedown.self="closeAndRefocus">
-    <div class="palette-box">
-      <div class="palette-input-wrap">
-        <input
-          ref="inputRef"
-          v-model="query"
-          type="text"
-          class="palette-input"
-          :placeholder="placeholderText"
-          @keydown="onKeydown"
-        />
-      </div>
-
-      <div v-if="uiStore.paletteMode === 'language'" class="palette-mode-hint">
-        仅切换当前编辑器语法高亮，不修改磁盘文件后缀；更改文件类型请使用「另存为其他格式…」。
-      </div>
-
-      <div v-if="uiStore.paletteMode !== 'goto_line'" class="palette-list">
-        <button
-          v-for="(row, idx) in rows"
-          :key="row.key"
-          class="palette-row"
-          :class="{ selected: idx === selectedIndex }"
-          @mouseenter="selectedIndex = idx"
-          @click="selectedIndex = idx; confirmCurrent()"
-        >
-          <div class="palette-row-main">
-            <span class="palette-title">{{ row.title }}</span>
-            <span v-if="row.subtitle" class="palette-sub">{{ row.subtitle }}</span>
-          </div>
-          <span v-if="row.shortcut" class="palette-kbd">{{ row.shortcut }}</span>
-        </button>
-
-        <div v-if="rows.length === 0" class="palette-empty">
-          {{
-            uiStore.paletteMode === 'paste_history'
-              ? '暂无历史剪贴板记录（在编辑区复制或剪切后会自动记录）'
-              : '未找到匹配项'
-          }}
+  <Transition name="glass-modal">
+    <div v-if="uiStore.paletteMode" class="palette-backdrop" @mousedown.self="closeAndRefocus">
+      <div class="palette-box glass-popover">
+        <div class="palette-input-wrap">
+          <input
+            ref="inputRef"
+            v-model="query"
+            type="text"
+            class="palette-input"
+            :placeholder="placeholderText"
+            @keydown="onKeydown"
+          />
         </div>
-      </div>
 
-      <div v-else class="goto-hint">输入目标行号后按回车跳转，按 Esc 返回编辑区</div>
+        <div v-if="uiStore.paletteMode === 'language'" class="palette-mode-hint">
+          仅切换当前编辑器语法高亮，不修改磁盘文件后缀；更改文件类型请使用「另存为其他格式…」。
+        </div>
+
+        <div v-if="uiStore.paletteMode !== 'goto_line'" class="palette-list">
+          <button
+            v-for="(row, idx) in rows"
+            :key="row.key"
+            class="palette-row"
+            :class="{ selected: idx === selectedIndex }"
+            @mouseenter="selectedIndex = idx"
+            @click="selectedIndex = idx; confirmCurrent()"
+          >
+            <div class="palette-row-main">
+              <span class="palette-title">{{ row.title }}</span>
+              <span v-if="row.subtitle" class="palette-sub">{{ row.subtitle }}</span>
+            </div>
+            <span v-if="row.shortcut" class="palette-kbd tabular-nums">{{ row.shortcut }}</span>
+          </button>
+
+          <div v-if="rows.length === 0" class="palette-empty">
+            {{
+              uiStore.paletteMode === 'paste_history'
+                ? '暂无历史剪贴板记录（在编辑区复制或剪切后会自动记录）'
+                : '未找到匹配项'
+            }}
+          </div>
+        </div>
+
+        <div v-else class="goto-hint">输入目标行号后按回车跳转，按 Esc 返回编辑区</div>
+      </div>
     </div>
-  </div>
+  </Transition>
 </template>
 
 <style scoped>
@@ -400,12 +402,14 @@ function onKeydown(ev: KeyboardEvent): void {
 
 .palette-box {
   width: min(580px, calc(100vw - 32px));
-  border-radius: 13px;
-  background: var(--bg-popover);
-  border: 1px solid var(--border-popover);
-  box-shadow: var(--shadow-dialog);
-  backdrop-filter: blur(22px);
+  border-radius: var(--radius-shell, 14px);
+  backdrop-filter: blur(var(--glass-blur, 22px)) saturate(var(--glass-saturate, 185%));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 22px)) saturate(var(--glass-saturate, 185%));
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    var(--shadow-dialog);
   overflow: hidden;
+  transform-origin: top center;
 }
 
 .palette-input-wrap {
@@ -430,7 +434,7 @@ function onKeydown(ev: KeyboardEvent): void {
   padding: 6px 14px;
   font-size: 11.5px;
   color: var(--text-secondary);
-  background: var(--bg-statusbar);
+  background: var(--bg-hover);
   border-bottom: 1px solid var(--border-hairline);
 }
 
@@ -447,9 +451,26 @@ function onKeydown(ev: KeyboardEvent): void {
   gap: 12px;
   width: 100%;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-item, 8px);
   text-align: left;
   color: var(--text-primary);
+  transition:
+    background-color 110ms ease,
+    color 110ms ease,
+    transform 100ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.palette-row:active {
+  transform: scale(0.99);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .palette-row {
+    transition: none;
+  }
+  .palette-row:active {
+    transform: none;
+  }
 }
 
 .palette-row.selected {

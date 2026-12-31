@@ -290,6 +290,21 @@ pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> 
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(
                 app,
+                "view.toggleTheme",
+                "切换白日 / 夜晚模式",
+                true,
+                Some("CmdOrCtrl+Alt+T"),
+            )?,
+            &MenuItem::with_id(
+                app,
+                "view.toggleMarkdownPreview",
+                "切换 Markdown 预览",
+                true,
+                Some("CmdOrCtrl+Shift+V"),
+            )?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(
+                app,
                 "diff.toggleInline",
                 "查看当前行差异块",
                 true,

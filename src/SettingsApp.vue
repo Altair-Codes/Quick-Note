@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import Icon from './components/Icon.vue'
+import SpringSegmentedControl from './components/SpringSegmentedControl.vue'
+import { THEME_PRESETS } from './styles/themes'
 import { useSettingsStore, createDefaultSettings } from './stores/settings'
 import { ipc, parseIpcError } from './ipc/bridge'
 import {
@@ -30,6 +32,7 @@ import type {
   StartupBehavior,
   ThemeOverride,
   ThemePreference,
+  ThemePresetId,
 } from './types/models'
 
 type SettingsTab = 'general' | 'save' | 'appearance' | 'keymap'
@@ -87,6 +90,8 @@ const SHORTCUT_DESCRIPTIONS: Record<string, string> = {
   'find.inProject': '在项目中查找与批量替换',
   'view.toggleSidebar': '显示或隐藏侧栏',
   'view.toggleSplit': '切换左右分栏',
+  'view.toggleTheme': '切换白日 / 夜晚模式',
+  'view.toggleMarkdownPreview': '切换 Markdown 实时预览',
   'view.zoomIn': '增大字号',
   'view.zoomOut': '减小字号',
   'view.zoomReset': '重置字号',
@@ -183,10 +188,27 @@ async function refreshPreview(): Promise<void> {
   }
 }
 
+const GLOBAL_THEME_OPTIONS = [
+  { value: 'light', label: '白日', title: '固定白日浅色外观' },
+  { value: 'system', label: '跟随系统', title: '自动跟随操作系统外观' },
+  { value: 'dark', label: '夜晚', title: '固定夜晚深色外观' },
+]
+
+const SCENE_THEME_OPTIONS = [
+  { value: 'inherit', label: '跟随全局', title: '跟随全局外观设置' },
+  { value: 'light', label: '浅色', title: '固定浅色外观' },
+  { value: 'dark', label: '深色', title: '固定深色外观' },
+]
+
+const currentThemePreset = computed<ThemePresetId>(
+  () => s.value.appearance.themePreset || 'classic',
+)
+
 watch(
-  [effectiveDark, isMac, () => s.value.customTheme],
+  [effectiveDark, isMac, () => s.value.appearance.themePreset, () => s.value.customTheme],
   () => {
     document.documentElement.dataset.theme = effectiveDark.value ? 'dark' : 'light'
+    document.documentElement.dataset.preset = s.value.appearance.themePreset || 'classic'
     document.documentElement.dataset.platform = isMac.value ? 'macos' : 'windows'
     settingsStore.applyCustomThemeCss(effectiveDark.value)
   },
@@ -484,6 +506,10 @@ async function setCodeTheme(val: ThemeOverride): Promise<void> {
   })
 }
 
+async function selectThemePreset(presetId: ThemePresetId): Promise<void> {
+  await settingsStore.setThemePreset(presetId)
+}
+
 async function updateCustomColor(
   key: 'accent' | 'lightCanvas' | 'darkCanvas' | 'lightText' | 'darkText',
   value: string,
@@ -541,7 +567,7 @@ async function closeSettingsWindow(): Promise<void> {
 
 <template>
   <div class="settings-shell">
-    <aside class="settings-sidebar" data-tauri-drag-region>
+    <aside class="settings-sidebar glass-surface" data-tauri-drag-region>
       <div class="sidebar-top-space" data-tauri-drag-region />
 
       <div class="sidebar-search">
@@ -598,15 +624,17 @@ async function closeSettingsWindow(): Promise<void> {
         </button>
       </header>
 
-      <div v-if="statusBanner" class="settings-banner" :class="{ error: statusBanner.isError }">
-        {{ statusBanner.text }}
-      </div>
+      <Transition name="glass-pop">
+        <div v-if="statusBanner" class="settings-banner" :class="{ error: statusBanner.isError }">
+          {{ statusBanner.text }}
+        </div>
+      </Transition>
 
       <div class="settings-scroll">
         <!-- 1. 文件与保存（首屏精简 4 项主设置 + 可展开编码/换行/命名高级区） -->
         <template v-if="activeTab === 'save'">
           <h2 class="group-heading">文件与保存</h2>
-          <section class="grouped-card">
+          <section class="grouped-card glass-surface">
             <div class="pref-row">
               <div class="pref-label">默认目录</div>
               <div class="pref-control">
@@ -714,7 +742,7 @@ async function closeSettingsWindow(): Promise<void> {
               <span>编码、换行、命名与高级保存选项</span>
             </button>
 
-            <section v-if="advancedSaveExpanded" class="grouped-card" style="margin-top: 8px">
+            <section v-if="advancedSaveExpanded" class="grouped-card glass-surface" style="margin-top: 8px">
               <div class="pref-row">
                 <div class="pref-label">默认编码与换行符</div>
                 <div class="pref-control">
@@ -803,7 +831,7 @@ async function closeSettingsWindow(): Promise<void> {
           </div>
 
           <h2 class="group-heading">快捷扩展与常用目录</h2>
-          <section class="grouped-card">
+          <section class="grouped-card glass-surface">
             <div class="pref-row">
               <div class="pref-label">显示常用目录</div>
               <div class="pref-control">
@@ -862,7 +890,7 @@ async function closeSettingsWindow(): Promise<void> {
             在保存菜单中显示快捷扩展里的常用目录（一次性导入名称与路径，不读取对方私有配置或凭据；停用后不影响独立编辑与保存）。
           </p>
 
-          <section v-if="importPreview" class="import-preview-card">
+          <section v-if="importPreview" class="import-preview-card glass-surface">
             <div class="preview-title">
               预览将一次性导入的常用目录（共 {{ importPreview.items.length }} 项{{
                 importPreview.skippedCount ? `，已忽略 ${importPreview.skippedCount} 项无效/重复记录` : ''
@@ -886,7 +914,7 @@ async function closeSettingsWindow(): Promise<void> {
         <!-- 2. 通用（启动、工作区排除规则、离线拼写、自定义代码片段与语言能力矩阵） -->
         <template v-else-if="activeTab === 'general'">
           <h2 class="group-heading">启动与工作区</h2>
-          <section class="grouped-card">
+          <section class="grouped-card glass-surface">
             <div class="pref-row">
               <div class="pref-label">启动行为</div>
               <div class="pref-control">
@@ -925,7 +953,7 @@ async function closeSettingsWindow(): Promise<void> {
           </section>
 
           <h2 class="group-heading">离线英文拼写检查</h2>
-          <section class="grouped-card">
+          <section class="grouped-card glass-surface">
             <div class="pref-row">
               <div class="pref-label">启用拼写检查</div>
               <div class="pref-control">
@@ -966,7 +994,7 @@ async function closeSettingsWindow(): Promise<void> {
           </section>
 
           <h2 class="group-heading">自定义代码片段（离线补全）</h2>
-          <section class="grouped-card">
+          <section class="grouped-card glass-surface">
             <div class="snippet-form">
               <div class="snippet-row">
                 <input v-model="newSnippetPrefix" type="text" placeholder="触发前缀（如 log）" />
@@ -1000,7 +1028,7 @@ async function closeSettingsWindow(): Promise<void> {
           </section>
 
           <h2 class="group-heading">语言服务支持程度说明</h2>
-          <section class="grouped-card cap-table-wrap">
+          <section class="grouped-card cap-table-wrap glass-surface">
             <table class="cap-table">
               <thead>
                 <tr>
@@ -1024,55 +1052,131 @@ async function closeSettingsWindow(): Promise<void> {
           </section>
         </template>
 
-        <!-- 3. 外观（浅深色、自定义主题配色与按语法覆盖项） -->
+        <!-- 3. 外观（浅深色、自然主题色板、自定义主题配色与按语法覆盖项） -->
         <template v-else-if="activeTab === 'appearance'">
           <h2 class="group-heading">浅深色主题</h2>
-          <section class="grouped-card">
+          <section class="grouped-card glass-surface">
             <div class="pref-row">
               <div class="pref-label">全局外观</div>
               <div class="pref-control">
-                <select
-                  :value="s.appearance.globalTheme"
-                  @change="setGlobalTheme(($event.target as HTMLSelectElement).value as ThemePreference)"
-                >
-                  <option value="system">跟随系统</option>
-                  <option value="light">浅色</option>
-                  <option value="dark">深色</option>
-                </select>
+                <SpringSegmentedControl
+                  :model-value="s.appearance.globalTheme"
+                  :options="GLOBAL_THEME_OPTIONS"
+                  size="md"
+                  @update:model-value="setGlobalTheme($event as ThemePreference)"
+                />
               </div>
             </div>
 
             <div class="pref-row">
               <div class="pref-label">纯文本场景外观</div>
               <div class="pref-control">
-                <select
-                  :value="s.appearance.plainTextTheme"
-                  @change="setPlainTheme(($event.target as HTMLSelectElement).value as ThemeOverride)"
-                >
-                  <option value="inherit">跟随全局设置</option>
-                  <option value="light">固定浅色纸感</option>
-                  <option value="dark">固定深色炭灰</option>
-                </select>
+                <SpringSegmentedControl
+                  :model-value="s.appearance.plainTextTheme"
+                  :options="SCENE_THEME_OPTIONS"
+                  size="sm"
+                  @update:model-value="setPlainTheme($event as ThemeOverride)"
+                />
               </div>
             </div>
 
             <div class="pref-row">
               <div class="pref-label">代码场景外观</div>
               <div class="pref-control">
-                <select
-                  :value="s.appearance.codeTheme"
-                  @change="setCodeTheme(($event.target as HTMLSelectElement).value as ThemeOverride)"
-                >
-                  <option value="inherit">跟随全局设置</option>
-                  <option value="light">固定浅色</option>
-                  <option value="dark">固定深色炭灰</option>
-                </select>
+                <SpringSegmentedControl
+                  :model-value="s.appearance.codeTheme"
+                  :options="SCENE_THEME_OPTIONS"
+                  size="sm"
+                  @update:model-value="setCodeTheme($event as ThemeOverride)"
+                />
               </div>
             </div>
           </section>
 
+          <h2 class="group-heading">自然主题色板</h2>
+          <div class="preset-grid" role="radiogroup" aria-label="自然主题色板">
+            <button
+              v-for="preset in THEME_PRESETS"
+              :key="preset.id"
+              type="button"
+              role="radio"
+              :aria-checked="currentThemePreset === preset.id"
+              class="preset-card glass-surface"
+              :class="{ active: currentThemePreset === preset.id }"
+              @click="selectThemePreset(preset.id)"
+            >
+              <div class="preset-preview" aria-hidden="true">
+                <div
+                  class="preset-half preset-half-light"
+                  :style="{ background: preset.light.canvas, color: preset.light.text }"
+                >
+                  <div class="mini-titlebar" :style="{ background: preset.light.titlebar }">
+                    <span class="mini-dots">
+                      <i /><i /><i />
+                    </span>
+                    <span class="mini-mode-tag">日</span>
+                  </div>
+                  <div class="mini-body">
+                    <div class="mini-sidebar" :style="{ background: preset.light.sidebar }">
+                      <span class="mini-sb-line active" :style="{ background: preset.light.accent }" />
+                      <span class="mini-sb-line" :style="{ background: preset.light.text }" />
+                    </div>
+                    <div class="mini-editor">
+                      <span class="mini-text-line long" :style="{ background: preset.light.text }" />
+                      <span class="mini-text-line mid" :style="{ background: preset.light.text }" />
+                      <span class="mini-accent-chip" :style="{ background: preset.light.accent }" />
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  class="preset-half preset-half-dark"
+                  :style="{ background: preset.dark.canvas, color: preset.dark.text }"
+                >
+                  <div class="mini-titlebar" :style="{ background: preset.dark.titlebar }">
+                    <span class="mini-mode-tag">夜</span>
+                  </div>
+                  <div class="mini-body">
+                    <div class="mini-sidebar" :style="{ background: preset.dark.sidebar }">
+                      <span class="mini-sb-line active" :style="{ background: preset.dark.accent }" />
+                      <span class="mini-sb-line" :style="{ background: preset.dark.text }" />
+                    </div>
+                    <div class="mini-editor">
+                      <span class="mini-text-line long" :style="{ background: preset.dark.text }" />
+                      <span class="mini-text-line mid" :style="{ background: preset.dark.text }" />
+                      <span class="mini-accent-chip" :style="{ background: preset.dark.accent }" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="preset-meta">
+                <div class="preset-meta-text">
+                  <div class="preset-name-row">
+                    <span class="preset-name">{{ preset.name }}</span>
+                    <span class="preset-swatches" aria-hidden="true">
+                      <i class="swatch-dot" :style="{ background: preset.light.accent }" />
+                      <i class="swatch-dot" :style="{ background: preset.dark.accent }" />
+                    </span>
+                  </div>
+                  <div class="preset-desc">{{ preset.description }}</div>
+                </div>
+                <span
+                  class="preset-check"
+                  :class="{ visible: currentThemePreset === preset.id }"
+                  aria-hidden="true"
+                >
+                  <Icon v-if="currentThemePreset === preset.id" name="check" :size="12" />
+                </span>
+              </div>
+            </button>
+          </div>
+          <p class="group-caption">
+            每组色板均提供白日 / 夜晚成对调校，点击即刻实时同步到主工作区与编辑器语法画布。
+          </p>
+
           <h2 class="group-heading">自定义主题配色</h2>
-          <section class="grouped-card">
+          <section class="grouped-card glass-surface">
             <div class="pref-row">
               <div class="pref-label">系统强调色</div>
               <div class="pref-control">
@@ -1081,7 +1185,9 @@ async function closeSettingsWindow(): Promise<void> {
                   :value="s.customTheme.accent || '#007AFF'"
                   @input="updateCustomColor('accent', ($event.target as HTMLInputElement).value)"
                 />
-                <span class="muted-text">{{ s.customTheme.accent || '默认系统蓝' }}</span>
+                <span class="muted-text">{{
+                  s.customTheme.accent || (currentThemePreset === 'classic' ? '默认系统蓝' : '跟随主题色板')
+                }}</span>
               </div>
             </div>
             <div class="pref-row">
@@ -1122,7 +1228,7 @@ async function closeSettingsWindow(): Promise<void> {
           </section>
 
           <h2 class="group-heading">排版与编辑器</h2>
-          <section class="grouped-card">
+          <section class="grouped-card glass-surface">
             <div class="pref-row">
               <div class="pref-label">纯文本字号</div>
               <div class="pref-control">
@@ -1234,7 +1340,7 @@ async function closeSettingsWindow(): Promise<void> {
 
           <template v-if="languageOverrideEntries.length">
             <h2 class="group-heading">已记住的语法级覆盖项</h2>
-            <section class="grouped-card">
+            <section class="grouped-card glass-surface">
               <div v-for="[langId, ov] in languageOverrideEntries" :key="langId" class="pref-row">
                 <div class="pref-label">
                   <span>{{ getLanguageLabel(langId) }}</span>
@@ -1270,14 +1376,14 @@ async function closeSettingsWindow(): Promise<void> {
               全部恢复默认
             </button>
           </div>
-          <section class="grouped-card" style="margin-top: 8px">
+          <section class="grouped-card glass-surface" style="margin-top: 8px">
             <div v-for="item in filteredShortcuts" :key="item.id" class="pref-row">
               <div class="pref-label">
                 <span>{{ item.label }}</span>
                 <span v-if="item.customized" class="sub-badge">已自定义</span>
               </div>
               <div class="pref-control">
-                <kbd v-if="recordingCommandId !== item.id" class="kbd-chip">{{ item.keys }}</kbd>
+                <kbd v-if="recordingCommandId !== item.id" class="kbd-chip tabular-nums">{{ item.keys }}</kbd>
                 <span v-else class="recording-chip">请按下新组合键（Esc 取消）…</span>
                 <button
                   class="btn-quiet"
@@ -1306,21 +1412,26 @@ async function closeSettingsWindow(): Promise<void> {
   display: flex;
   width: 100%;
   height: 100%;
-  background: var(--bg-settings-pane);
+  background: var(--workspace-backdrop, var(--bg-settings-pane));
 }
 
 .settings-sidebar {
   width: 218px;
   flex-shrink: 0;
-  background: var(--bg-settings-sidebar);
-  border-right: 1px solid var(--border-hairline);
+  background-color: var(--glass-bg-sidebar, var(--bg-settings-sidebar));
+  border-top: none;
+  border-bottom: none;
+  border-left: none;
+  border-right: 1px solid var(--glass-border, var(--border-hairline));
+  border-radius: 0;
+  box-shadow: inset -1px 0 0 var(--glass-highlight);
   display: flex;
   flex-direction: column;
   padding: 0 12px 16px;
 }
 
 .sidebar-top-space {
-  height: 44px;
+  height: var(--titlebar-height);
   flex-shrink: 0;
 }
 
@@ -1331,7 +1442,7 @@ async function closeSettingsWindow(): Promise<void> {
 .sidebar-search input {
   width: 100%;
   height: 28px;
-  border-radius: 7px;
+  border-radius: var(--radius-item, 8px);
   font-size: 12px;
 }
 
@@ -1347,15 +1458,20 @@ async function closeSettingsWindow(): Promise<void> {
   gap: 9px;
   width: 100%;
   padding: 8px 11px;
-  border-radius: 8px;
+  border-radius: var(--radius-item, 8px);
   font-size: 13px;
   font-weight: 500;
   color: var(--text-primary);
   text-align: left;
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nav-item:hover {
   background: var(--bg-hover);
+}
+
+.nav-item:active {
+  transform: scale(0.98);
 }
 
 .nav-item.active {
@@ -1374,7 +1490,7 @@ async function closeSettingsWindow(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 48px;
+  height: var(--titlebar-height);
   padding: 0 24px;
   border-bottom: 1px solid var(--border-hairline);
   flex-shrink: 0;
@@ -1426,10 +1542,236 @@ async function closeSettingsWindow(): Promise<void> {
 }
 
 .grouped-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-panel, 12px);
   overflow: hidden;
+}
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.preset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 8px;
+  border-radius: var(--radius-panel, 12px);
+  text-align: left;
+  transition:
+    border-color 140ms ease,
+    box-shadow 160ms ease,
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.preset-card:hover {
+  border-color: var(--border-control);
+}
+
+.preset-card:active {
+  transform: scale(0.985);
+}
+
+.preset-card.active {
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    0 0 0 2px var(--accent-soft),
+    var(--glass-shadow);
+}
+
+.preset-preview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 74px;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid var(--border-hairline);
+}
+
+.preset-half {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.preset-half-light {
+  border-right: 1px solid rgba(128, 138, 152, 0.22);
+}
+
+.mini-titlebar {
+  height: 16px;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(128, 138, 152, 0.16);
+}
+
+.mini-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.mini-dots i {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.28;
+}
+
+.mini-mode-tag {
+  font-size: 9px;
+  font-weight: 600;
+  opacity: 0.56;
+  margin-left: auto;
+}
+
+.mini-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.mini-sidebar {
+  width: 28%;
+  padding: 6px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-right: 1px solid rgba(128, 138, 152, 0.14);
+}
+
+.mini-sb-line {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  opacity: 0.24;
+}
+
+.mini-sb-line.active {
+  width: 85%;
+  opacity: 0.85;
+}
+
+.mini-editor {
+  flex: 1;
+  padding: 7px 7px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mini-text-line {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  opacity: 0.42;
+}
+
+.mini-text-line.long {
+  width: 86%;
+}
+
+.mini-text-line.mid {
+  width: 58%;
+  opacity: 0.24;
+}
+
+.mini-accent-chip {
+  margin-top: auto;
+  width: 20px;
+  height: 5px;
+  border-radius: 999px;
+}
+
+.preset-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 3px 2px;
+}
+
+.preset-meta-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.preset-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.preset-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.preset-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.swatch-dot {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 138, 152, 0.25);
+}
+
+.preset-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-on-accent);
+  background: transparent;
+  border: 1px solid var(--border-control);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.preset-check.visible {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+@media (max-width: 560px) {
+  .preset-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-item,
+  .preset-card,
+  .preset-check {
+    transition: none;
+  }
+  .nav-item:active,
+  .preset-card:active {
+    transform: none;
+  }
 }
 
 .pref-row {
@@ -1626,9 +1968,8 @@ async function closeSettingsWindow(): Promise<void> {
 .import-preview-card {
   margin-top: 12px;
   padding: 12px 14px;
-  border-radius: 10px;
-  background: var(--bg-card);
-  border: 1px solid var(--accent);
+  border-radius: var(--radius-panel, 12px);
+  border-color: var(--accent);
 }
 
 .preview-title {

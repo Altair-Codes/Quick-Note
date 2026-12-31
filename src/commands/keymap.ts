@@ -261,6 +261,8 @@ export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
   },
 
   { commandId: 'view.toggleSplit', steps: [{ mod: true, key: '\\' }], macMenuOwned: true },
+  { commandId: 'view.toggleTheme', steps: [{ mod: true, alt: true, key: 't' }], macMenuOwned: true },
+  { commandId: 'view.toggleMarkdownPreview', steps: [{ mod: true, shift: true, key: 'v' }], macMenuOwned: true },
   { commandId: 'view.zoomIn', steps: [{ mod: true, key: '=' }], macMenuOwned: true },
   { commandId: 'view.zoomOut', steps: [{ mod: true, key: '-' }], macMenuOwned: true },
   { commandId: 'view.zoomReset', steps: [{ mod: true, key: '0' }], macMenuOwned: true },

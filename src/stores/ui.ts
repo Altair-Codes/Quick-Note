@@ -9,6 +9,7 @@ import type {
 } from '../types/models'
 
 export type SidebarTab = 'files' | 'search' | 'recent' | 'drafts'
+export type MarkdownPreviewMode = 'off' | 'split' | 'preview'
 export type PaletteMode =
   | 'commands'
   | 'quick_open'
@@ -103,6 +104,7 @@ export interface HunkInspectState {
 export const useUiStore = defineStore('ui', () => {
   const sidebarOpen = ref(false)
   const sidebarTab = ref<SidebarTab>('files')
+  const markdownPreviewMode = ref<MarkdownPreviewMode>('off')
   const distractionFree = ref(false)
   const paletteMode = ref<PaletteMode>(null)
   const incrementalFindOpen = ref(false)
@@ -149,6 +151,14 @@ export const useUiStore = defineStore('ui', () => {
     sidebarOpen.value = !sidebarOpen.value
   }
 
+  function setMarkdownPreviewMode(mode: MarkdownPreviewMode): void {
+    markdownPreviewMode.value = mode
+  }
+
+  function toggleMarkdownPreview(): void {
+    markdownPreviewMode.value = markdownPreviewMode.value === 'off' ? 'split' : 'off'
+  }
+
   function focusOpenSaveSheet(): void {
     saveSheetFocusTick.value += 1
   }
@@ -162,6 +172,7 @@ export const useUiStore = defineStore('ui', () => {
   return {
     sidebarOpen,
     sidebarTab,
+    markdownPreviewMode,
     distractionFree,
     paletteMode,
     incrementalFindOpen,
@@ -185,6 +196,8 @@ export const useUiStore = defineStore('ui', () => {
     closePopovers,
     openSidebarTo,
     toggleSidebar,
+    setMarkdownPreviewMode,
+    toggleMarkdownPreview,
     focusOpenSaveSheet,
     closeSaveSheet,
   }

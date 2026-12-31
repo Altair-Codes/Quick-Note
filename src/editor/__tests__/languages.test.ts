@@ -159,13 +159,30 @@ describe('统一可保存格式清单与第 4.2 节文件名同步规则', () =>
     expect(shortened.includes('…')).toBe(true)
   })
 
-  it('tauri.conf.json 文件关联与格式清单保持一致且不注册办公格式或通配符', () => {
+  it('tauri.conf.json 核心标识、双语本地化与文件关联保持一致且不注册办公格式或通配符', () => {
     const conf = tauriConf as {
+      productName: string
       identifier: string
-      bundle: { fileAssociations: Array<{ ext: string[] }> }
+      bundle: {
+        fileAssociations: Array<{ ext: string[] }>
+        macOS?: {
+          bundleName?: string
+          infoPlist?: string
+          files?: Record<string, string>
+        }
+      }
     }
 
+    expect(conf.productName).toBe('QuickNote')
     expect(conf.identifier).toBe('com.altair.quicknote')
+    expect(conf.bundle.macOS?.bundleName).toBe('QuickNote')
+    expect(conf.bundle.macOS?.infoPlist).toBe('Info.plist')
+    expect(conf.bundle.macOS?.files?.['Resources/zh-Hans.lproj/InfoPlist.strings']).toBe(
+      'macos/zh-Hans.lproj/InfoPlist.strings',
+    )
+    expect(conf.bundle.macOS?.files?.['Resources/en.lproj/InfoPlist.strings']).toBe(
+      'macos/en.lproj/InfoPlist.strings',
+    )
 
     const registeredExts = new Set(
       conf.bundle.fileAssociations.flatMap((a) => a.ext.map((e) => e.toLowerCase())),

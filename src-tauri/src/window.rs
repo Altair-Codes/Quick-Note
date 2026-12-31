@@ -22,7 +22,7 @@ pub fn open_new_editor_window<R: Runtime>(app: &AppHandle<R>) -> Result<String, 
     let url = format!("index.html?window={label}");
 
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
-        .title("FrostNote")
+        .title("QuickNote")
         .inner_size(1080.0, 720.0)
         .min_inner_size(560.0, 400.0)
         .center()
@@ -59,7 +59,7 @@ pub fn open_or_focus_settings_window<R: Runtime>(app: &AppHandle<R>) -> Result<(
 
     let mut builder =
         WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
-            .title("手记设置")
+            .title("快捷笔记设置")
             .inner_size(880.0, 620.0)
             .min_inner_size(720.0, 480.0)
             .center()

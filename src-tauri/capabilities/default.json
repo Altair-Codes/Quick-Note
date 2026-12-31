@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "FrostNote 最小权限能力配置（主窗口与独立设置窗口）",
+  "description": "QuickNote 最小权限能力配置（主窗口与独立设置窗口）",
   "windows": ["main", "main-*", "settings"],
   "permissions": [
     "core:default",

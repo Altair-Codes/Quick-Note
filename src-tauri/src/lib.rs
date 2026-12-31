@@ -68,7 +68,7 @@ pub fn run() {
         .setup(|app| {
             let (app_data_dir, is_temp_fallback) = match app.path().app_data_dir() {
                 Ok(dir) => (dir, false),
-                Err(_) => (std::env::temp_dir().join("frostnote"), true),
+                Err(_) => (std::env::temp_dir().join("quicknote"), true),
             };
             let state = AppState::initialize(app_data_dir, is_temp_fallback);
 
@@ -166,7 +166,7 @@ pub fn run() {
 
     let app = builder
         .build(tauri::generate_context!())
-        .expect("构建 FrostNote 应用实例失败");
+        .expect("构建 QuickNote 应用实例失败");
 
     app.run(|app_handle, event| {
         #[cfg(target_os = "macos")]

@@ -1,4 +1,4 @@
-name: Build and Release FrostNote
+name: Build and Release QuickNote
 
 on:
   push:
@@ -117,29 +117,16 @@ jobs:
       - name: Upload Windows installers
         uses: actions/upload-artifact@v4
         with:
-          name: FrostNote-windows-x64
+          name: QuickNote-windows-x64
           path: |
             target/**/release/bundle/nsis/*.exe
             target/**/release/bundle/msi/*.msi
           if-no-files-found: error
 
   build-macos:
-    name: Package (${{ matrix.label }})
+    name: Package (macos-universal)
     needs: test-macos
     runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: macos-aarch64
-            tauri_target: aarch64-apple-darwin
-            arch_suffix: aarch64
-            rust_target: aarch64-apple-darwin
-          - label: macos-x64
-            tauri_target: x86_64-apple-darwin
-            arch_suffix: x64
-            rust_target: x86_64-apple-darwin
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -150,10 +137,10 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Setup Rust stable
+      - name: Setup Rust stable (arm64 + x86_64)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.rust_target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -161,43 +148,64 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build macOS .app bundle
+      - name: Build macOS Universal QuickNote.app bundle
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          args: --target ${{ matrix.tauri_target }} --bundles app
+          args: --target universal-apple-darwin --bundles app
 
-      - name: Sign, verify macOS .app bundle and build verified DMG
+      - name: Verify Universal Mach-O, Info.plist, localization, sign and build DMG
         shell: bash
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./package.json').version")"
-          APP_PATH="target/${{ matrix.tauri_target }}/release/bundle/macos/FrostNote.app"
+          APP_PATH="target/universal-apple-darwin/release/bundle/macos/QuickNote.app"
           if [ ! -d "$APP_PATH" ]; then
             echo "Expected app bundle not found: $APP_PATH" >&2
             exit 1
           fi
+
+          INFO_PLIST="$APP_PATH/Contents/Info.plist"
+          BUNDLE_ID="$(plutil -extract CFBundleIdentifier raw "$INFO_PLIST")"
+          BUNDLE_NAME="$(plutil -extract CFBundleName raw "$INFO_PLIST")"
+          LOCALIZED="$(plutil -extract LSHasLocalizedDisplayName raw "$INFO_PLIST")"
+          test "$BUNDLE_ID" = "com.altair.quicknote"
+          test "$BUNDLE_NAME" = "QuickNote"
+          test "$LOCALIZED" = "true" -o "$LOCALIZED" = "1"
+          plutil -lint "$APP_PATH/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
+          plutil -lint "$APP_PATH/Contents/Resources/en.lproj/InfoPlist.strings"
+
+          # 递归扫描 .app 内全部 Mach-O 文件，强制断言同时包含 x86_64 与 arm64
+          MACH_O_COUNT=0
+          while IFS= read -r -d '' f; do
+            if file -b "$f" | grep -q "Mach-O"; then
+              ARCHS="$(lipo -archs "$f")"
+              echo "Mach-O ${f#"$APP_PATH"/}: $ARCHS"
+              grep -qw "x86_64" <<<"$ARCHS"
+              grep -qw "arm64" <<<"$ARCHS"
+              MACH_O_COUNT=$((MACH_O_COUNT + 1))
+            fi
+          done < <(find "$APP_PATH" -type f -print0)
+          test "$MACH_O_COUNT" -gt 0
 
           # 清理扩展属性并执行完整 Bundle 级代码签名（含 _CodeSignature/CodeResources）
           xattr -cr "$APP_PATH"
           codesign --force --deep --sign - "$APP_PATH"
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
           codesign -dv --verbose=4 "$APP_PATH"
-          lipo -info "$APP_PATH/Contents/MacOS/frostnote"
-          plutil -extract CFBundleIdentifier raw "$APP_PATH/Contents/Info.plist"
 
-          # 使用 ditto + hdiutil 制作干净的 DMG 并校验镜像完整性
-          STAGE_DIR="target/dmg-stage-${{ matrix.arch_suffix }}"
+          # 使用 ditto + hdiutil 制作干净的 Universal DMG 并校验镜像完整性
+          STAGE_DIR="target/dmg-stage-universal"
           DMG_DIR="target/verified-dmg"
-          DMG_PATH="$DMG_DIR/FrostNote_${VERSION}_${{ matrix.arch_suffix }}.dmg"
+          DMG_PATH="$DMG_DIR/QuickNote-${VERSION}-universal.dmg"
           rm -rf "$STAGE_DIR" "$DMG_DIR"
           mkdir -p "$STAGE_DIR" "$DMG_DIR"
-          ditto "$APP_PATH" "$STAGE_DIR/FrostNote.app"
+          ditto "$APP_PATH" "$STAGE_DIR/QuickNote.app"
           ln -s /Applications "$STAGE_DIR/Applications"
 
           hdiutil create \
-            -volname "FrostNote ${VERSION} (${{ matrix.arch_suffix }})" \
+            -volname "QuickNote ${VERSION}" \
             -srcfolder "$STAGE_DIR" \
             -ov \
             -format UDZO \
@@ -205,16 +213,16 @@ jobs:
           hdiutil verify "$DMG_PATH"
 
           # 挂载只读复核 DMG 内部的 .app 签名完好无损
-          MNT_DIR="target/dmg-mnt-${{ matrix.arch_suffix }}"
+          MNT_DIR="target/dmg-mnt-universal"
           mkdir -p "$MNT_DIR"
           hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint "$MNT_DIR"
-          codesign --verify --deep --strict --verbose=2 "$MNT_DIR/FrostNote.app"
+          codesign --verify --deep --strict --verbose=2 "$MNT_DIR/QuickNote.app"
           hdiutil detach "$MNT_DIR" -force
 
-      - name: Upload macOS installers
+      - name: Upload macOS Universal installer
         uses: actions/upload-artifact@v4
         with:
-          name: FrostNote-${{ matrix.label }}
+          name: QuickNote-macos-universal
           path: target/verified-dmg/*.dmg
           if-no-files-found: error
 
@@ -243,20 +251,19 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           printf '%s\n' \
-            "## FrostNote（手记）${TAG}" \
+            "## QuickNote（快捷笔记）${TAG}" \
             "" \
-            "独立安装、严格纯离线、零遥测的 macOS / Windows 极简文本与代码编辑器（Bundle ID: \`com.altair.quicknote\`）。" \
+            "独立安装、严格纯离线、零遥测的 macOS / Windows 极简文本与代码编辑器（\`QuickNote.app\` · Bundle ID: \`com.altair.quicknote\`，支持 macOS 中英双语原生显示名）。" \
             "" \
             "### 安装包说明" \
-            "- **macOS (Apple Silicon / ARM)**：\`*_aarch64.dmg\`（已完成 Bundle 级代码签名并通过 \`codesign --verify --deep --strict\` 与 \`hdiutil verify\` 校验）" \
-            "- **macOS (Intel / x86_64)**：\`*_x64.dmg\`（适用于 Intel 芯片 Mac，已完成 Bundle 级代码签名与镜像挂载复核）" \
+            "- **macOS Universal 通用版（Apple Silicon + Intel）**：\`QuickNote-*-universal.dmg\`（全量 Mach-O 均含 \`arm64\` + \`x86_64\`，已完成 Bundle 级代码签名并通过 \`codesign --verify --deep --strict\` 与 \`hdiutil verify\` 校验）" \
             "- **Windows (x64)**：\`*-setup.exe\`（推荐安装程序） / \`*.msi\`" \
             "- **完整性校验**：\`SHA256SUMS.txt\`" \
             "" \
             "### macOS 首次打开说明（开源无付费公证版本）" \
-            "将 \`FrostNote.app\` 拖入「应用程序」后，若因通过浏览器下载带有 macOS 隔离标记而提示无法验证开发者或已损坏，可在终端执行一次以下命令解除下载隔离后直接打开：" \
+            "将 \`QuickNote.app\` 拖入「应用程序」后，若因通过浏览器下载带有 macOS 隔离标记而提示无法验证开发者或已损坏，可在终端执行一次以下命令解除下载隔离后直接打开：" \
             "\`\`\`bash" \
-            "xattr -cr /Applications/FrostNote.app" \
+            "xattr -cr /Applications/QuickNote.app" \
             "\`\`\`" \
             "或在 **系统设置 → 隐私与安全性** 底部点击「仍要打开」。" \
             > release-notes.md
@@ -265,6 +272,6 @@ jobs:
           else
             gh release create "$TAG" final-release/* \
               --repo "${{ github.repository }}" \
-              --title "FrostNote $TAG" \
+              --title "QuickNote $TAG" \
               --notes-file release-notes.md
           fi

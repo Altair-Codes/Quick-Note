@@ -586,7 +586,7 @@ async function closeSettingsWindow(): Promise<void> {
 
     <main class="settings-main">
       <header class="settings-header" data-tauri-drag-region>
-        <h1 class="settings-title" data-tauri-drag-region>手记设置</h1>
+        <h1 class="settings-title" data-tauri-drag-region>快捷笔记设置</h1>
         <button
           v-if="!isMac"
           class="icon-btn"

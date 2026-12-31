@@ -1,6 +1,6 @@
-# FrostNote · 手记
+# QuickNote · 快捷笔记
 
-独立安装、严格纯离线、零账号、零遥测的 **macOS / Windows** 极简文本与代码编辑器。后端基于 **Rust** 安全文件与工作区核心，前端采用 **Tauri 2 + Vue 3 + TypeScript + Monaco Editor** 本地离线打包，在保持打开即写、一键保存的纯粹手感的同时，逐步对齐 **Sublime Text 4（Build 4215）** 高效操作习惯。
+独立安装、严格纯离线、零账号、零遥测的 **macOS / Windows** 极简文本与代码编辑器（原内部代号 FrostNote，应用包名 `QuickNote.app`，Bundle ID `com.altair.quicknote`，macOS 原生支持英文 `QuickNote` / 简体中文 `快捷笔记` 双语显示名）。后端基于 **Rust** 安全文件与工作区核心，前端采用 **Tauri 2 + Vue 3 + TypeScript + Monaco Editor** 本地离线打包，在保持打开即写、一键保存的纯粹手感的同时，逐步对齐 **Sublime Text 4（Build 4215）** 高效操作习惯。
 
 ---
 
@@ -59,9 +59,8 @@ npm run tauri dev
 ### 本地打包发布版安装包
 
 ```bash
-# macOS 双架构打包（默认同时产出 Apple Silicon aarch64.dmg 与 Intel x64.dmg，含签名与挂载复核）
+# macOS Universal 通用单包（同时包含 arm64 + x86_64，含 Info.plist/双语/lipo 全量校验、签名与 DMG 挂载复核）
 ./scripts/package-macos.sh
-# 或指定单个目标：./scripts/package-macos.sh aarch64-apple-darwin / x86_64-apple-darwin
 
 # Windows (NSIS .exe / .msi) 或当前平台
 npm run tauri build
@@ -69,10 +68,10 @@ npm run tauri build
 
 ### macOS 首次安装说明
 
-本仓库当前开源直发版本采用完整的本地 Ad-hoc Bundle 签名（通过 `codesign --verify --deep --strict`），尚未经过 Apple Developer ID 公证。从浏览器下载 `.dmg` 并将 `FrostNote.app` 拖入「应用程序（`/Applications`）」后，如遇 macOS Gatekeeper 拦截下载隔离标记，可执行一次：
+本仓库当前开源直发版本采用完整的本地 Ad-hoc Bundle 签名（通过 `codesign --verify --deep --strict`），尚未经过 Apple Developer ID 公证。从浏览器下载 `QuickNote-<version>-universal.dmg` 并将 `QuickNote.app` 拖入「应用程序（`/Applications`）」后，如遇 macOS Gatekeeper 拦截下载隔离标记，可执行一次：
 
 ```bash
-xattr -cr /Applications/FrostNote.app
+xattr -cr /Applications/QuickNote.app
 ```
 
 或在 **系统设置 → 隐私与安全性** 底部点击「仍要打开」即可正常使用。

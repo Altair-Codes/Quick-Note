@@ -3,7 +3,7 @@ name = "frostnote"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "FrostNote（手记）—— 独立、离线、极简且高效的桌面文本与代码编辑器"
+description = "QuickNote（快捷笔记）—— 独立、离线、极简且高效的桌面文本与代码编辑器"
 
 [lib]
 name = "frostnote_lib"

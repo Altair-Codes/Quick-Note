@@ -233,8 +233,8 @@ pub fn get_app_info(state: State<'_, AppState>) -> AppEnvironmentInfo {
     let docs = resolve_documents_dir();
     let default_dir = AppSettings::default().effective_default_save_dir(&docs);
     AppEnvironmentInfo {
-        app_name: "FrostNote".to_string(),
-        display_name_zh: "手记".to_string(),
+        app_name: "QuickNote".to_string(),
+        display_name_zh: "快捷笔记".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: current_platform().to_string(),
         file_manager_name: file_manager_label().to_string(),

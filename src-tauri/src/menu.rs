@@ -26,20 +26,20 @@ fn target_editor_window<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<
 pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let app_submenu = Submenu::with_items(
         app,
-        "FrostNote",
+        "QuickNote",
         true,
         &[
-            &PredefinedMenuItem::about(app, Some("关于手记 (FrostNote)"), None)?,
+            &PredefinedMenuItem::about(app, Some("关于快捷笔记 (QuickNote)"), None)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "app.settings", "设置…", true, Some("CmdOrCtrl+,"))?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, Some("服务"))?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::hide(app, Some("隐藏 FrostNote"))?,
+            &PredefinedMenuItem::hide(app, Some("隐藏 QuickNote"))?,
             &PredefinedMenuItem::hide_others(app, Some("隐藏其他"))?,
             &PredefinedMenuItem::show_all(app, Some("全部显示"))?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, "app.quit", "退出 FrostNote", true, Some("CmdOrCtrl+Q"))?,
+            &MenuItem::with_id(app, "app.quit", "退出 QuickNote", true, Some("CmdOrCtrl+Q"))?,
         ],
     )?;
 

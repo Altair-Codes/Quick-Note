@@ -72,9 +72,9 @@ export function createDefaultSettings(): AppSettings {
 
 export const useSettingsStore = defineStore('settings', () => {
   const env = ref<AppEnvironmentInfo>({
-    appName: 'FrostNote',
-    displayNameZh: '手记',
-    version: '0.1.0',
+    appName: 'QuickNote',
+    displayNameZh: '快捷笔记',
+    version: '0.1.6',
     platform: navigator.platform.toLowerCase().includes('mac') ? 'macos' : 'windows',
     fileManagerName: navigator.platform.toLowerCase().includes('mac') ? 'Finder' : '资源管理器',
     documentsDir: '',

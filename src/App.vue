@@ -88,7 +88,7 @@ watch(
 watch(
   () => activeDoc.value?.title,
   (title) => {
-    const winTitle = title ? `${title} — FrostNote` : 'FrostNote'
+    const winTitle = title ? `${title} — QuickNote` : 'QuickNote'
     void getCurrentWindow().setTitle(winTitle).catch(() => {})
   },
 )

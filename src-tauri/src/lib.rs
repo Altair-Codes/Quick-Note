@@ -2,6 +2,7 @@ mod commands;
 mod menu;
 mod platform;
 mod state;
+mod updater;
 mod window;
 
 use std::path::PathBuf;
@@ -162,6 +163,12 @@ pub fn run() {
             commands::find_symbol_definitions,
             commands::find_symbol_references,
             commands::get_language_capabilities,
+            commands::get_update_state,
+            commands::check_for_updates,
+            commands::download_and_prepare_update,
+            commands::request_update_relaunch,
+            commands::apply_prepared_update_and_relaunch,
+            commands::open_releases_page,
         ]);
 
     let app = builder

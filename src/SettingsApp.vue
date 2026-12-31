@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import Icon from './components/Icon.vue'
 import SpringSegmentedControl from './components/SpringSegmentedControl.vue'
 import { THEME_PRESETS } from './styles/themes'
 import { useSettingsStore, createDefaultSettings } from './stores/settings'
+import { useUpdaterStore } from './stores/updater'
 import { ipc, parseIpcError } from './ipc/bridge'
 import {
   buildEffectiveBindings,
@@ -37,8 +39,19 @@ import type {
 
 type SettingsTab = 'general' | 'save' | 'appearance' | 'keymap'
 
+function resolveInitialSettingsTab(): SettingsTab {
+  if (typeof window === 'undefined') return 'save'
+  const raw = new URLSearchParams(window.location.search).get('tab')
+  if (raw === 'general' || raw === 'save' || raw === 'appearance' || raw === 'keymap') {
+    return raw
+  }
+  return 'save'
+}
+
 const settingsStore = useSettingsStore()
-const activeTab = ref<SettingsTab>('save')
+const updaterStore = useUpdaterStore()
+const activeTab = ref<SettingsTab>(resolveInitialSettingsTab())
+let unlistenSettingsTab: UnlistenFn | null = null
 const searchQuery = ref('')
 const nextPathPreview = ref('')
 const importPreview = ref<QuickExtFilePreviewResponse | null>(null)
@@ -261,6 +274,7 @@ function onCaptureShortcutKeydown(ev: KeyboardEvent): void {
 
 onMounted(async () => {
   await settingsStore.init()
+  await updaterStore.init()
   await refreshPreview()
   excludeInput.value = s.value.excludePatterns.join(', ')
   try {
@@ -268,13 +282,71 @@ onMounted(async () => {
   } catch {
     capabilities.value = []
   }
+  try {
+    unlistenSettingsTab = await listen<string>('frostnote:settings-tab', (ev) => {
+      const next = ev.payload
+      if (next === 'general' || next === 'save' || next === 'appearance' || next === 'keymap') {
+        activeTab.value = next
+      }
+    })
+  } catch {
+    // non-Tauri environment
+  }
   window.addEventListener('keydown', onCaptureShortcutKeydown, true)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onCaptureShortcutKeydown, true)
+  if (unlistenSettingsTab) {
+    unlistenSettingsTab()
+    unlistenSettingsTab = null
+  }
+  updaterStore.dispose()
   settingsStore.dispose()
 })
+
+function formatBytes(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function formatCheckedTime(ms: number | null): string {
+  if (!ms) return ''
+  try {
+    return new Date(ms).toLocaleString('zh-CN', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  } catch {
+    return ''
+  }
+}
+
+async function toggleAutoCheckUpdates(): Promise<void> {
+  await settingsStore.updateSettings((d) => {
+    d.autoCheckUpdates = !d.autoCheckUpdates
+  })
+}
+
+async function triggerManualUpdateCheck(): Promise<void> {
+  const res = await updaterStore.checkForUpdates(false)
+  if (res?.phase === 'up_to_date') {
+    notify(`当前已是最新版本 v${res.currentVersion}`)
+  } else if (res?.phase === 'available' && res.availableVersion) {
+    notify(`发现新版本 v${res.availableVersion}，可直接在下方下载并重启更新`)
+  }
+}
+
+async function triggerDownloadAndInstall(): Promise<void> {
+  const ok = await updaterStore.downloadAndInstallUpdate()
+  if (ok) {
+    notify('更新校验通过，正在保存草稿并重启替换…')
+  }
+}
 
 async function pickDefaultDirectory(): Promise<void> {
   const chosen = await ipc.pickFolder(
@@ -582,6 +654,7 @@ async function closeSettingsWindow(): Promise<void> {
         >
           <Icon name="sliders" :size="15" />
           <span>通用</span>
+          <span v-if="updaterStore.hasUpdate" class="nav-update-dot" aria-hidden="true" />
         </button>
         <button
           class="nav-item"
@@ -911,8 +984,155 @@ async function closeSettingsWindow(): Promise<void> {
           </section>
         </template>
 
-        <!-- 2. 通用（启动、工作区排除规则、离线拼写、自定义代码片段与语言能力矩阵） -->
+        <!-- 2. 通用（应用内更新、启动、工作区排除规则、离线拼写、自定义代码片段与语言能力矩阵） -->
         <template v-else-if="activeTab === 'general'">
+          <h2 class="group-heading">应用内更新（GitHub Releases）</h2>
+          <section class="grouped-card glass-surface">
+            <div class="pref-row">
+              <div class="pref-label">
+                <span>当前版本</span>
+                <span class="sub-badge tabular-nums">
+                  v{{ updaterStore.state.currentVersion || settingsStore.env.version }}
+                  <template v-if="updaterStore.state.currentArch">
+                    · {{ isMac ? 'macOS' : 'Windows' }} {{ updaterStore.state.currentArch }}
+                  </template>
+                </span>
+              </div>
+              <div class="pref-control">
+                <button
+                  class="btn-quiet"
+                  :disabled="updaterStore.isBusy"
+                  @click="triggerManualUpdateCheck"
+                >
+                  {{ updaterStore.state.phase === 'checking' ? '正在检查…' : '检查更新' }}
+                </button>
+                <button class="btn-quiet" @click="updaterStore.openReleasesPage()">
+                  浏览 Releases
+                </button>
+              </div>
+            </div>
+
+            <div class="pref-row update-status-row">
+              <div class="update-status-body">
+                <template v-if="updaterStore.state.phase === 'checking'">
+                  <div class="update-line">
+                    <span class="update-pulse" />
+                    <span>正在拉取最新 <code>update-manifest.json</code> …</span>
+                  </div>
+                </template>
+
+                <template v-else-if="updaterStore.state.phase === 'up_to_date'">
+                  <div class="update-line ok">
+                    <Icon name="check" :size="13" />
+                    <span>当前已安装最新版本（v{{ updaterStore.state.currentVersion }}）。</span>
+                  </div>
+                </template>
+
+                <template v-else-if="updaterStore.state.phase === 'available'">
+                  <div class="update-available-box">
+                    <div class="update-available-head">
+                      <span class="update-available-title tabular-nums">
+                        发现新版本 v{{ updaterStore.state.availableVersion }}
+                      </span>
+                      <span v-if="updaterStore.state.assetSizeBytes" class="muted-text tabular-nums">
+                        {{ formatBytes(updaterStore.state.assetSizeBytes) }}
+                      </span>
+                    </div>
+                    <p v-if="updaterStore.state.releaseNotes" class="update-notes">
+                      {{ updaterStore.state.releaseNotes }}
+                    </p>
+                    <div class="update-actions">
+                      <button class="btn-primary" @click="triggerDownloadAndInstall">
+                        {{ isMac ? '立即下载更新并重启' : '下载新版安装程序' }}
+                      </button>
+                      <button class="btn-quiet" @click="updaterStore.openReleasesPage()">
+                        查看发布说明
+                      </button>
+                    </div>
+                  </div>
+                </template>
+
+                <template v-else-if="updaterStore.state.phase === 'downloading'">
+                  <div class="update-progress-wrap">
+                    <div class="update-progress-head tabular-nums">
+                      <span>正在下载更新包…</span>
+                      <span>
+                        {{ Math.round(updaterStore.state.downloadProgress * 100) }}%
+                        <template v-if="updaterStore.state.totalBytes > 0">
+                          （{{ formatBytes(updaterStore.state.downloadedBytes) }} /
+                          {{ formatBytes(updaterStore.state.totalBytes) }}）
+                        </template>
+                      </span>
+                    </div>
+                    <div class="update-progress-track">
+                      <div
+                        class="update-progress-fill"
+                        :style="{
+                          width: `${Math.min(100, Math.max(2, Math.round(updaterStore.state.downloadProgress * 100)))}%`,
+                        }"
+                      />
+                    </div>
+                  </div>
+                </template>
+
+                <template v-else-if="updaterStore.state.phase === 'verifying'">
+                  <div class="update-line">
+                    <span class="update-pulse" />
+                    <span>正在校验 SHA-256 完整性与代码签名…</span>
+                  </div>
+                </template>
+
+                <template
+                  v-else-if="
+                    updaterStore.state.phase === 'ready_to_install' ||
+                    updaterStore.state.phase === 'installing'
+                  "
+                >
+                  <div class="update-line ok">
+                    <span class="update-pulse" />
+                    <span>校验通过，正在安全保存草稿并原子替换重启…</span>
+                  </div>
+                </template>
+
+                <template v-else-if="updaterStore.state.phase === 'failed'">
+                  <div class="update-line err">
+                    <Icon name="warning" :size="13" />
+                    <span>{{ updaterStore.state.errorMessage || '检查或安装更新失败，请稍后重试。' }}</span>
+                  </div>
+                </template>
+
+                <template v-else>
+                  <div class="muted-text tabular-nums">
+                    <template v-if="updaterStore.state.lastCheckedAtMs">
+                      上次检查：{{ formatCheckedTime(updaterStore.state.lastCheckedAtMs) }}
+                    </template>
+                    <template v-else>
+                      通过 GitHub Releases 拉取签名校验后的更新包并自动替换重启；编辑与保存仍保持 100% 本地离线。
+                    </template>
+                  </div>
+                </template>
+              </div>
+            </div>
+
+            <div class="pref-row">
+              <div class="pref-label">启动时自动检查更新</div>
+              <div class="pref-control">
+                <button
+                  role="switch"
+                  :aria-checked="s.autoCheckUpdates"
+                  class="native-switch"
+                  :class="{ checked: s.autoCheckUpdates }"
+                  @click="toggleAutoCheckUpdates"
+                >
+                  <span class="native-switch-thumb" />
+                </button>
+              </div>
+            </div>
+          </section>
+          <p class="group-caption">
+            更新源：{{ updaterStore.state.releasesUrl }}（仅校验 HTTPS GitHub 官方域名、SHA-256 与 macOS Bundle 代码签名，不上传任何本机文档或用户标识）。
+          </p>
+
           <h2 class="group-heading">启动与工作区</h2>
           <section class="grouped-card glass-surface">
             <div class="pref-row">
@@ -2022,5 +2242,139 @@ async function closeSettingsWindow(): Promise<void> {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 500;
+}
+
+.nav-update-dot {
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.nav-item.active .nav-update-dot {
+  background: #ffffff;
+}
+
+.update-status-row {
+  align-items: flex-start;
+}
+
+.update-status-body {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.update-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.update-line.ok {
+  color: #2f9e44;
+}
+
+.update-line.err {
+  color: var(--danger);
+  align-items: flex-start;
+  line-height: 1.5;
+}
+
+.update-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: update-pulse-glow 1.2s ease-in-out infinite;
+}
+
+@keyframes update-pulse-glow {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+.update-available-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.update-available-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-available-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.update-notes {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.update-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.update-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-badge);
+  overflow: hidden;
+}
+
+.update-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 140ms var(--ease-apple-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-pulse {
+    animation: none;
+  }
+
+  .update-progress-fill {
+    transition: none;
+  }
 }
 </style>

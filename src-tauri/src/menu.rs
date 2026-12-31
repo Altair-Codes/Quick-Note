@@ -30,6 +30,7 @@ pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> 
         true,
         &[
             &PredefinedMenuItem::about(app, Some("关于快捷笔记 (QuickNote)"), None)?,
+            &MenuItem::with_id(app, "app.checkForUpdates", "检查更新…", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "app.settings", "设置…", true, Some("CmdOrCtrl+,"))?,
             &PredefinedMenuItem::separator(app)?,
@@ -381,7 +382,18 @@ pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> 
 pub fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, menu_id: &str) {
     match menu_id {
         "app.settings" => {
-            let _ = open_or_focus_settings_window(app);
+            let _ = open_or_focus_settings_window(app, None);
+        }
+        "app.checkForUpdates" => {
+            let _ = open_or_focus_settings_window(app, Some("general"));
+            if let Some(win) = target_editor_window(app) {
+                let _ = win.emit(
+                    "frostnote:command",
+                    MenuCommandPayload {
+                        command_id: "app.checkForUpdates".to_string(),
+                    },
+                );
+            }
         }
         "window.new" => {
             let _ = open_new_editor_window(app);

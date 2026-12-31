@@ -35,7 +35,7 @@ npm run test:unit
 cargo test --workspace --locked
 
 mkdir -p "$OUT_DIR"
-rm -rf "$OUT_DIR/FrostNote.app" "$OUT_DIR/${APP_NAME}.app" "$OUT_DIR"/*.dmg "$OUT_DIR/SHA256SUMS.txt"
+rm -rf "$OUT_DIR/FrostNote.app" "$OUT_DIR/${APP_NAME}.app" "$OUT_DIR"/*.dmg "$OUT_DIR"/*.zip "$OUT_DIR/update-manifest.json" "$OUT_DIR/SHA256SUMS.txt"
 
 echo "==> [Target: $TARGET] 构建 Universal 通用版 ${APP_NAME}.app..."
 npm run tauri build -- --target "$TARGET" --bundles app
@@ -106,15 +106,26 @@ codesign --verify --deep --strict --verbose=2 "$APP_SRC"
 
 STAGE_DIR="$ROOT_DIR/target/dmg-stage-universal"
 MNT_DIR="$ROOT_DIR/target/dmg-mnt-universal"
+ZIP_VERIFY_DIR="$ROOT_DIR/target/zip-verify-universal"
 DMG_NAME="${APP_NAME}-${VERSION}-universal.dmg"
+ZIP_NAME="${APP_NAME}-${VERSION}-universal.zip"
 DMG_OUT="$OUT_DIR/$DMG_NAME"
+ZIP_OUT="$OUT_DIR/$ZIP_NAME"
+MANIFEST_OUT="$OUT_DIR/update-manifest.json"
+REPO_SLUG="${QUICKNOTE_REPO:-Altair-Codes/Quick-Note}"
 
-rm -rf "$STAGE_DIR" "$MNT_DIR"
-mkdir -p "$STAGE_DIR" "$MNT_DIR"
+rm -rf "$STAGE_DIR" "$MNT_DIR" "$ZIP_VERIFY_DIR"
+mkdir -p "$STAGE_DIR" "$MNT_DIR" "$ZIP_VERIFY_DIR"
 
 ditto "$APP_SRC" "$OUT_DIR/${APP_NAME}.app"
 ditto "$APP_SRC" "$STAGE_DIR/${APP_NAME}.app"
 ln -s /Applications "$STAGE_DIR/Applications"
+
+echo "==> 生成并校验应用内更新 ZIP ($ZIP_NAME)..."
+ditto -c -k --sequesterRsrc --keepParent "$APP_SRC" "$ZIP_OUT"
+ditto -xk "$ZIP_OUT" "$ZIP_VERIFY_DIR"
+codesign --verify --deep --strict --verbose=2 "$ZIP_VERIFY_DIR/${APP_NAME}.app"
+rm -rf "$ZIP_VERIFY_DIR"
 
 echo "==> 生成并校验 Universal DMG 安装镜像 ($DMG_NAME)..."
 hdiutil create \
@@ -131,7 +142,40 @@ codesign --verify --deep --strict --verbose=2 "$MNT_DIR/${APP_NAME}.app"
 hdiutil detach "$MNT_DIR" -force
 rm -rf "$STAGE_DIR" "$MNT_DIR"
 
-(cd "$OUT_DIR" && shasum -a 256 *.dmg > SHA256SUMS.txt)
+ZIP_SHA256="$(shasum -a 256 "$ZIP_OUT" | awk '{print $1}')"
+ZIP_BYTES="$(stat -f%z "$ZIP_OUT")"
+PUBLISHED_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+TAG="v${VERSION}"
 
-echo "Universal 通用版打包、全量双架构校验、签名与挂载复核通过，产物位于：$OUT_DIR"
+python3 - <<PY
+import json
+
+manifest = {
+    "schemaVersion": 1,
+    "appName": "${APP_NAME}",
+    "bundleIdentifier": "${EXPECTED_BUNDLE_ID}",
+    "version": "${VERSION}",
+    "tag": "${TAG}",
+    "publishedAt": "${PUBLISHED_AT}",
+    "minimumMacOS": "13.0",
+    "releaseNotes": "QuickNote ${TAG}（macOS Universal 通用版）",
+    "releaseUrl": "https://github.com/${REPO_SLUG}/releases/tag/${TAG}",
+    "assets": {
+        "universal": {
+            "zipUrl": "https://github.com/${REPO_SLUG}/releases/download/${TAG}/${ZIP_NAME}",
+            "dmgUrl": "https://github.com/${REPO_SLUG}/releases/download/${TAG}/${DMG_NAME}",
+            "sha256": "${ZIP_SHA256}",
+            "sizeBytes": int("${ZIP_BYTES}"),
+        }
+    },
+}
+
+with open("${MANIFEST_OUT}", "w", encoding="utf-8") as f:
+    json.dump(manifest, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+PY
+
+(cd "$OUT_DIR" && shasum -a 256 *.dmg *.zip update-manifest.json > SHA256SUMS.txt)
+
+echo "Universal 通用版打包、全量双架构校验、签名、更新清单与挂载复核通过，产物位于：$OUT_DIR"
 ls -lh "$OUT_DIR"

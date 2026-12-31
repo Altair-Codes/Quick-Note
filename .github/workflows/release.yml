@@ -195,12 +195,21 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
           codesign -dv --verbose=4 "$APP_PATH"
 
-          # 使用 ditto + hdiutil 制作干净的 Universal DMG 并校验镜像完整性
+          # 制作供应用内自更新使用的 Universal ZIP（保留资源分叉与代码签名）并验证解压后的签名完整性
           STAGE_DIR="target/dmg-stage-universal"
           DMG_DIR="target/verified-dmg"
           DMG_PATH="$DMG_DIR/QuickNote-${VERSION}-universal.dmg"
-          rm -rf "$STAGE_DIR" "$DMG_DIR"
-          mkdir -p "$STAGE_DIR" "$DMG_DIR"
+          ZIP_PATH="$DMG_DIR/QuickNote-${VERSION}-universal.zip"
+          ZIP_VERIFY_DIR="target/zip-verify-universal"
+          rm -rf "$STAGE_DIR" "$DMG_DIR" "$ZIP_VERIFY_DIR"
+          mkdir -p "$STAGE_DIR" "$DMG_DIR" "$ZIP_VERIFY_DIR"
+
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_PATH"
+          ditto -xk "$ZIP_PATH" "$ZIP_VERIFY_DIR"
+          codesign --verify --deep --strict --verbose=2 "$ZIP_VERIFY_DIR/QuickNote.app"
+          rm -rf "$ZIP_VERIFY_DIR"
+
+          # 使用 ditto + hdiutil 制作干净的 Universal DMG 并校验镜像完整性
           ditto "$APP_PATH" "$STAGE_DIR/QuickNote.app"
           ln -s /Applications "$STAGE_DIR/Applications"
 
@@ -219,11 +228,13 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$MNT_DIR/QuickNote.app"
           hdiutil detach "$MNT_DIR" -force
 
-      - name: Upload macOS Universal installer
+      - name: Upload macOS Universal installer and updater zip
         uses: actions/upload-artifact@v4
         with:
           name: QuickNote-macos-universal
-          path: target/verified-dmg/*.dmg
+          path: |
+            target/verified-dmg/*.dmg
+            target/verified-dmg/*.zip
           if-no-files-found: error
 
   publish-release:
@@ -237,12 +248,82 @@ jobs:
         with:
           path: release-assets
 
-      - name: Flatten release assets and generate SHA256SUMS
+      - name: Flatten release assets, generate update-manifest.json and SHA256SUMS
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
           mkdir -p final-release
-          find release-assets -type f \( -name '*.dmg' -o -name '*.exe' -o -name '*.msi' \) -exec cp {} final-release/ \;
+          find release-assets -type f \( -name '*.dmg' -o -name '*.zip' -o -name '*.exe' -o -name '*.msi' \) -exec cp {} final-release/ \;
+
+          python3 - <<'PY'
+          import datetime
+          import glob
+          import hashlib
+          import json
+          import os
+
+          tag = os.environ["TAG"]
+          version = tag[1:] if tag.startswith(("v", "V")) else tag
+          repo = os.environ["REPO"]
+          base_dl = f"https://github.com/{repo}/releases/download/{tag}"
+
+          def sha256_file(path: str) -> str:
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          assets = {}
+          mac_zips = sorted(glob.glob("final-release/*-universal.zip"))
+          mac_dmgs = sorted(glob.glob("final-release/*-universal.dmg"))
+          if mac_zips:
+              zp = mac_zips[0]
+              zname = os.path.basename(zp)
+              entry = {
+                  "zipUrl": f"{base_dl}/{zname}",
+                  "sha256": sha256_file(zp),
+                  "sizeBytes": os.path.getsize(zp),
+              }
+              if mac_dmgs:
+                  entry["dmgUrl"] = f"{base_dl}/{os.path.basename(mac_dmgs[0])}"
+              assets["universal"] = entry
+
+          win_exes = sorted(glob.glob("final-release/*-setup.exe"))
+          if not win_exes:
+              win_exes = sorted(glob.glob("final-release/*.exe"))
+          if win_exes:
+              ep = win_exes[0]
+              ename = os.path.basename(ep)
+              assets["windows-x64"] = {
+                  "installerUrl": f"{base_dl}/{ename}",
+                  "sha256": sha256_file(ep),
+                  "sizeBytes": os.path.getsize(ep),
+              }
+
+          manifest = {
+              "schemaVersion": 1,
+              "appName": "QuickNote",
+              "bundleIdentifier": "com.altair.quicknote",
+              "version": version,
+              "tag": tag,
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "minimumMacOS": "13.0",
+              "releaseNotes": f"QuickNote {tag}（支持应用内自动校验与一键更新重启 · GitHub Actions 自动构建）",
+              "releaseUrl": f"https://github.com/{repo}/releases/tag/{tag}",
+              "assets": assets,
+          }
+
+          with open("final-release/update-manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          PY
+
           cd final-release
-          sha256sum * > SHA256SUMS.txt
+          sha256sum $(ls -1 | grep -v '^SHA256SUMS\.txt$') > SHA256SUMS.txt
+          cat update-manifest.json
           ls -lh
 
       - name: Create or update GitHub Release
@@ -256,8 +337,9 @@ jobs:
             "独立安装、严格纯离线、零遥测的 macOS / Windows 极简文本与代码编辑器（\`QuickNote.app\` · Bundle ID: \`com.altair.quicknote\`，支持 macOS 中英双语原生显示名）。" \
             "" \
             "### 安装包说明" \
-            "- **macOS Universal 通用版（Apple Silicon + Intel）**：\`QuickNote-*-universal.dmg\`（全量 Mach-O 均含 \`arm64\` + \`x86_64\`，已完成 Bundle 级代码签名并通过 \`codesign --verify --deep --strict\` 与 \`hdiutil verify\` 校验）" \
-            "- **Windows (x64)**：\`*-setup.exe\`（推荐安装程序） / \`*.msi\`" \
+            "- **macOS Universal 通用版（Apple Silicon + Intel）**：\`QuickNote-*-universal.dmg\`（首次安装）与 \`QuickNote-*-universal.zip\`（应用内更新包；全量 Mach-O 均含 \`arm64\` + \`x86_64\`，已完成 Bundle 级代码签名并通过 \`codesign --verify --deep --strict\` 与 \`hdiutil verify\` 校验）" \
+            "- **Windows (x64)**：\`*-setup.exe\`（推荐安装程序与热更新包） / \`*.msi\`" \
+            "- **应用内更新清单**：\`update-manifest.json\`（已安装含自更新引擎的 QuickNote 可在「设置 → 通用 → 检查更新」直接一键更新并重启）" \
             "- **完整性校验**：\`SHA256SUMS.txt\`" \
             "" \
             "### macOS 首次打开说明（开源无付费公证版本）" \

@@ -30,6 +30,10 @@ pub fn current_platform() -> &'static str {
     }
 }
 
+pub fn current_arch() -> &'static str {
+    std::env::consts::ARCH
+}
+
 pub fn file_manager_label() -> &'static str {
     #[cfg(target_os = "macos")]
     {
@@ -147,6 +151,45 @@ pub fn open_path_in_system_app(target: &Path) -> Result<(), String> {
             .arg(target)
             .status()
             .map_err(|e| format!("无法通过系统应用打开：{e}"))
+            .map(|_| ())
+    }
+}
+
+pub fn open_https_url_in_browser(url: &str) -> Result<(), String> {
+    if !frostnote_core::is_allowed_https_url(url) {
+        return Err("链接未通过 HTTPS 白名单校验，已拒绝打开".to_string());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(url)
+            .status()
+            .map_err(|e| format!("无法打开默认浏览器：{e}"))
+            .and_then(|s| {
+                if s.success() {
+                    Ok(())
+                } else {
+                    Err("默认浏览器返回异常状态".to_string())
+                }
+            })
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .status()
+            .map_err(|e| format!("无法打开默认浏览器：{e}"))
+            .map(|_| ())
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .status()
+            .map_err(|e| format!("无法打开默认浏览器：{e}"))
             .map(|_| ())
     }
 }

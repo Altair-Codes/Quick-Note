@@ -276,6 +276,9 @@ pub struct AppSettings {
     pub spell_user_dictionary: Vec<String>,
     #[serde(default)]
     pub user_snippets: Vec<SnippetItem>,
+    /// 启动时静默检查 GitHub Releases 最新更新清单（默认开启，可随时在设置中关闭）
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
 }
 
 impl Default for AppSettings {
@@ -309,6 +312,7 @@ impl Default for AppSettings {
             spell_check_enabled: false,
             spell_user_dictionary: Vec::new(),
             user_snippets: Vec::new(),
+            auto_check_updates: true,
         }
     }
 }
@@ -579,5 +583,14 @@ mod tests {
         }
         .sanitized();
         assert_eq!(empty_preset.appearance.theme_preset, "classic");
+    }
+
+    #[test]
+    fn auto_check_updates_defaults_true_for_legacy_settings_json() {
+        let parsed: AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(parsed.auto_check_updates);
+
+        let disabled: AppSettings = serde_json::from_str(r#"{"autoCheckUpdates": false}"#).unwrap();
+        assert!(!disabled.auto_check_updates);
     }
 }

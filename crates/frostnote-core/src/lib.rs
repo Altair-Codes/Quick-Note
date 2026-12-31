@@ -5,6 +5,7 @@ pub mod error;
 pub mod naming;
 pub mod quick_ext;
 pub mod save_policy;
+pub mod updater;
 
 pub use config::{
     exact_filename_for_format_id, infer_format_id_from_extension, AppSettings, AutoSaveMode,
@@ -27,3 +28,9 @@ pub use naming::{
 };
 pub use quick_ext::{parse_quick_ext_favorites_json, QuickExtImportPreview};
 pub use save_policy::{resolve_save_target, SaveOrigin, SaveTargetDecision, UnboundDirSource};
+pub use updater::{
+    is_allowed_https_url, is_newer_version, parse_semver, select_platform_asset,
+    validate_manifest_basics, verify_sha256_hex_eq, UpdateAsset, UpdateManifest,
+    ALLOWED_HTTPS_HOSTS, DEFAULT_RELEASES_URL, DEFAULT_UPDATE_MANIFEST_URL,
+    SUPPORTED_UPDATE_SCHEMA_VERSION, UPDATE_BUNDLE_IDENTIFIER, UPDATE_REPO_NAME, UPDATE_REPO_OWNER,
+};

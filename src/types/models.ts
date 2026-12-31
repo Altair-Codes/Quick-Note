@@ -161,6 +161,38 @@ export interface AppSettings {
   spellCheckEnabled: boolean
   spellUserDictionary: string[]
   userSnippets: SnippetItem[]
+  autoCheckUpdates: boolean
+}
+
+export type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'up_to_date'
+  | 'available'
+  | 'downloading'
+  | 'verifying'
+  | 'ready_to_install'
+  | 'installing'
+  | 'failed'
+
+export interface UpdateStateSnapshot {
+  phase: UpdatePhase
+  currentVersion: string
+  currentPlatform: string
+  currentArch: string
+  manifestUrl: string
+  releasesUrl: string
+  lastCheckedAtMs: number | null
+  availableVersion: string | null
+  availableTag: string | null
+  publishedAt: string | null
+  releaseNotes: string | null
+  releaseUrl: string | null
+  assetSizeBytes: number | null
+  downloadProgress: number
+  downloadedBytes: number
+  totalBytes: number
+  errorMessage: string | null
 }
 
 export interface AppEnvironmentInfo {

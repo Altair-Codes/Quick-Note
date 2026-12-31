@@ -33,10 +33,11 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::platform::{
-    current_platform, file_manager_label, open_path_in_system_app, resolve_documents_dir,
-    resolve_home_dir, reveal_path_in_os_file_manager, AppEnvironmentInfo,
+    current_platform, file_manager_label, open_https_url_in_browser, open_path_in_system_app,
+    resolve_documents_dir, resolve_home_dir, reveal_path_in_os_file_manager, AppEnvironmentInfo,
 };
 use crate::state::AppState;
+use crate::updater::{self, UpdateStateSnapshot};
 use crate::window::{open_new_editor_window, open_or_focus_settings_window};
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -317,8 +318,9 @@ pub fn open_with_system_app(path: String) -> Result<(), IpcError> {
 }
 
 #[tauri::command]
-pub fn open_settings_window(app: AppHandle) -> Result<(), IpcError> {
-    open_or_focus_settings_window(&app).map_err(|m| IpcError::simple("window_error", m))
+pub fn open_settings_window(app: AppHandle, tab: Option<String>) -> Result<(), IpcError> {
+    open_or_focus_settings_window(&app, tab.as_deref())
+        .map_err(|m| IpcError::simple("window_error", m))
 }
 
 #[tauri::command]
@@ -958,4 +960,57 @@ pub async fn find_symbol_references(
 #[tauri::command]
 pub fn get_language_capabilities() -> Vec<LanguageCapability> {
     language_capability_matrix()
+}
+
+#[tauri::command]
+pub fn get_update_state(state: State<'_, AppState>) -> UpdateStateSnapshot {
+    state
+        .update_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+#[tauri::command]
+pub async fn check_for_updates(
+    app: AppHandle,
+    silent: bool,
+) -> Result<UpdateStateSnapshot, IpcError> {
+    updater::check_for_updates(app, silent)
+        .await
+        .map_err(|msg| IpcError::simple("update_check_failed", msg))
+}
+
+#[tauri::command]
+pub async fn download_and_prepare_update(app: AppHandle) -> Result<UpdateStateSnapshot, IpcError> {
+    updater::download_and_prepare_update(app)
+        .await
+        .map_err(|msg| IpcError::simple("update_download_failed", msg))
+}
+
+#[tauri::command]
+pub fn request_update_relaunch(app: AppHandle) -> Result<(), IpcError> {
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.emit("frostnote:prepare-update-relaunch", ());
+        Ok(())
+    } else {
+        updater::apply_prepared_update_and_relaunch(&app)
+            .map_err(|msg| IpcError::simple("update_apply_failed", msg))
+    }
+}
+
+#[tauri::command]
+pub fn apply_prepared_update_and_relaunch(app: AppHandle) -> Result<(), IpcError> {
+    updater::apply_prepared_update_and_relaunch(&app)
+        .map_err(|msg| IpcError::simple("update_apply_failed", msg))
+}
+
+#[tauri::command]
+pub fn open_releases_page(url: Option<String>) -> Result<(), IpcError> {
+    let target = url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(frostnote_core::DEFAULT_RELEASES_URL);
+    open_https_url_in_browser(target).map_err(|msg| IpcError::simple("open_url_failed", msg))
 }

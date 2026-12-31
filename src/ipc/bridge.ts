@@ -35,6 +35,7 @@ import type {
   SaveOutcome,
   SessionSnapshot,
   TreeEntry,
+  UpdateStateSnapshot,
 } from '../types/models'
 
 export function parseIpcError(err: unknown): IpcError {
@@ -68,8 +69,17 @@ export const ipc = {
   previewNextPath: (settings: AppSettings) => invoke<string>('preview_next_path', { settings }),
   suggestSaveCandidate: (content: string) =>
     invoke<SaveCandidateSuggestion>('suggest_save_candidate', { content }),
-  openSettingsWindow: () => invoke<void>('open_settings_window'),
+  openSettingsWindow: (tab?: 'general' | 'save' | 'appearance' | 'keymap') =>
+    invoke<void>('open_settings_window', { tab: tab ?? null }),
   openNewWindow: () => invoke<string>('open_new_window'),
+
+  getUpdateState: () => invoke<UpdateStateSnapshot>('get_update_state'),
+  checkForUpdates: (silent = false) => invoke<UpdateStateSnapshot>('check_for_updates', { silent }),
+  downloadAndPrepareUpdate: () => invoke<UpdateStateSnapshot>('download_and_prepare_update'),
+  requestUpdateRelaunch: () => invoke<void>('request_update_relaunch'),
+  applyPreparedUpdateAndRelaunch: () => invoke<void>('apply_prepared_update_and_relaunch'),
+  openReleasesPage: (url?: string | null) =>
+    invoke<void>('open_releases_page', { url: url ?? null }),
 
   inspectFile: (path: string) => invoke<LargeFileInspection>('inspect_file', { path }),
   openFile: (path: string, forcedEncoding: EncodingSpec | null = null) =>

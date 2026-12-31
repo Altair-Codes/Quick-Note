@@ -1,6 +1,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 
 static NEXT_WINDOW_SEQ: AtomicU32 = AtomicU32::new(2);
 
@@ -55,22 +57,34 @@ pub fn open_new_editor_window<R: Runtime>(app: &AppHandle<R>) -> Result<String, 
     Ok(label)
 }
 
-/// 打开或聚焦独立原生设置窗口（对齐 03-保存设置.png：无暗幕遮罩，macOS 原生交通灯 + 透明标题栏，Windows 无边框细标题栏）。
-pub fn open_or_focus_settings_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+/// 打开或聚焦独立原生设置窗口（无暗幕遮罩，macOS 原生交通灯 + 透明标题栏，Windows 无边框细标题栏）。
+pub fn open_or_focus_settings_window<R: Runtime>(
+    app: &AppHandle<R>,
+    initial_tab: Option<&str>,
+) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("settings") {
         let _ = existing.show();
         let _ = existing.unminimize();
         let _ = existing.set_focus();
+        if let Some(tab) = initial_tab {
+            let _ = existing.emit("frostnote:settings-tab", tab);
+        }
         return Ok(());
     }
 
-    let mut builder =
-        WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
-            .title("快捷笔记设置")
-            .inner_size(880.0, 620.0)
-            .min_inner_size(720.0, 480.0)
-            .center()
-            .resizable(true);
+    let url = match initial_tab {
+        Some(tab) if matches!(tab, "general" | "save" | "appearance" | "keymap") => {
+            format!("settings.html?tab={tab}")
+        }
+        _ => "settings.html".to_string(),
+    };
+
+    let mut builder = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App(url.into()))
+        .title("快捷笔记设置")
+        .inner_size(880.0, 620.0)
+        .min_inner_size(720.0, 480.0)
+        .center()
+        .resizable(true);
 
     #[cfg(target_os = "macos")]
     {

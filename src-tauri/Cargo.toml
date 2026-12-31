@@ -18,11 +18,15 @@ dirs.workspace = true
 frostnote-core = { path = "../crates/frostnote-core" }
 frostnote-fs = { path = "../crates/frostnote-fs" }
 frostnote-workspace = { path = "../crates/frostnote-workspace" }
+futures-util = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "stream", "system-proxy"] }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.11"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["fs", "io-util"] }
 uuid.workspace = true
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

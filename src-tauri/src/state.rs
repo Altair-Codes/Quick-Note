@@ -10,6 +10,8 @@ use frostnote_fs::{
     SessionStore, LEGACY_BUNDLE_IDS,
 };
 
+use crate::updater::{CachedAvailableUpdate, PreparedInstallPlan, UpdateStateSnapshot};
+
 pub struct AppState {
     pub app_data_dir: PathBuf,
     pub settings_path: PathBuf,
@@ -23,6 +25,10 @@ pub struct AppState {
     pub active_search_cancel: Mutex<Option<Arc<AtomicBool>>>,
     pub allow_exit: AtomicBool,
     pub seq_counter: AtomicU32,
+    pub update_state: Mutex<UpdateStateSnapshot>,
+    pub cached_available_update: Mutex<Option<CachedAvailableUpdate>>,
+    pub prepared_update: Mutex<Option<PreparedInstallPlan>>,
+    pub update_busy: AtomicBool,
 }
 
 impl AppState {
@@ -50,6 +56,10 @@ impl AppState {
             active_search_cancel: Mutex::new(None),
             allow_exit: AtomicBool::new(false),
             seq_counter: AtomicU32::new(1),
+            update_state: Mutex::new(UpdateStateSnapshot::initial()),
+            cached_available_update: Mutex::new(None),
+            prepared_update: Mutex::new(None),
+            update_busy: AtomicBool::new(false),
         }
     }
 

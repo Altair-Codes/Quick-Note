@@ -6,6 +6,7 @@ import ThemeToggleButton from './ThemeToggleButton.vue'
 import { useDocumentsStore } from '../stores/documents'
 import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
+import { useUpdaterStore } from '../stores/updater'
 import { executeCommand } from '../commands/registry'
 import { buildEffectiveBindings, formatShortcutLabel } from '../commands/keymap'
 import { fileBadgeSpec } from '../editor/languages'
@@ -22,6 +23,7 @@ const emit = defineEmits<{
 const docsStore = useDocumentsStore()
 const settingsStore = useSettingsStore()
 const uiStore = useUiStore()
+const updaterStore = useUpdaterStore()
 
 const isMac = computed(() => settingsStore.isMac)
 const activeDoc = computed(() => docsStore.activeDoc)
@@ -601,6 +603,12 @@ async function winClose(): Promise<void> {
                   {{ shortcutFor('file.print') }}
                 </span>
               </button>
+              <button class="menu-row" @click="runAndCloseMore('app.checkForUpdates')">
+                <span>检查应用更新…</span>
+                <span v-if="updaterStore.hasUpdate" class="menu-update-pill tabular-nums">
+                  v{{ updaterStore.state.availableVersion }}
+                </span>
+              </button>
               <button class="menu-row" @click="runAndCloseMore('app.settings')">
                 <span>快捷笔记设置…</span>
                 <span v-if="shortcutFor('app.settings')" class="menu-shortcut tabular-nums">
@@ -1066,6 +1074,21 @@ async function winClose(): Promise<void> {
   font-size: 11px;
   color: var(--text-muted);
   flex-shrink: 0;
+}
+
+.menu-update-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.menu-row:hover .menu-update-pill {
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
 }
 
 .menu-check {

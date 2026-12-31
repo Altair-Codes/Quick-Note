@@ -70,6 +70,7 @@ export function createDefaultSettings(): AppSettings {
     spellCheckEnabled: false,
     spellUserDictionary: [],
     userSnippets: [],
+    autoCheckUpdates: true,
   }
 }
 
@@ -77,7 +78,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const env = ref<AppEnvironmentInfo>({
     appName: 'QuickNote',
     displayNameZh: '快捷笔记',
-    version: '0.1.7',
+    version: '0.1.8',
     platform: navigator.platform.toLowerCase().includes('mac') ? 'macos' : 'windows',
     fileManagerName: navigator.platform.toLowerCase().includes('mac') ? 'Finder' : '资源管理器',
     documentsDir: '',

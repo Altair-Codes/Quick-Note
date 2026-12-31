@@ -6,6 +6,8 @@ import { useDocumentsStore, basenameOf, dirnameOf } from '../stores/documents'
 import { useWorkspaceStore } from '../stores/workspace'
 import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
+import { useUpdaterStore } from '../stores/updater'
+import { ipc } from '../ipc/bridge'
 import { executeCommand } from '../commands/registry'
 import { getLanguageLabel, isPlainTextLanguage } from '../editor/languages'
 import type { EncodingSpec, LineEnding } from '../types/models'
@@ -14,6 +16,15 @@ const docsStore = useDocumentsStore()
 const workspace = useWorkspaceStore()
 const settingsStore = useSettingsStore()
 const uiStore = useUiStore()
+const updaterStore = useUpdaterStore()
+
+function openSettingsFromStatusBar(): void {
+  if (updaterStore.hasUpdate) {
+    void ipc.openSettingsWindow('general')
+  } else {
+    void executeCommand('app.settings')
+  }
+}
 
 const doc = computed(() => docsStore.activeDoc)
 
@@ -175,11 +186,19 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
     <div class="status-left">
       <button
         class="status-btn status-settings-btn"
-        :title="settingsStore.isMac ? '快捷笔记设置 (⌘,)' : '快捷笔记设置 (Ctrl+,)'"
+        :class="{ 'has-update': updaterStore.hasUpdate }"
+        :title="
+          updaterStore.hasUpdate
+            ? `发现新版本 v${updaterStore.state.availableVersion} · 点击打开设置更新`
+            : settingsStore.isMac
+              ? '快捷笔记设置 (⌘,)'
+              : '快捷笔记设置 (Ctrl+,)'
+        "
         aria-label="快捷笔记设置"
-        @click.stop="executeCommand('app.settings')"
+        @click.stop="openSettingsFromStatusBar"
       >
         <Icon name="settings" :size="13.5" class="settings-gear-icon" />
+        <span v-if="updaterStore.hasUpdate" class="update-dot" aria-hidden="true" />
       </button>
 
       <span class="status-divider" aria-hidden="true" />
@@ -393,10 +412,22 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
 }
 
 .status-settings-btn {
+  position: relative;
   width: 22px;
   padding: 0;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.update-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--bg-statusbar);
 }
 
 .settings-gear-icon {

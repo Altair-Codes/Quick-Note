@@ -18,6 +18,7 @@ import { useSettingsStore } from './stores/settings'
 import { useDocumentsStore } from './stores/documents'
 import { useWorkspaceStore } from './stores/workspace'
 import { useUiStore } from './stores/ui'
+import { useUpdaterStore } from './stores/updater'
 import { ipc, parseIpcError } from './ipc/bridge'
 import { buildEffectiveBindings, ChordKeymapMatcher } from './commands/keymap'
 import { isMarkdownDocument } from './editor/markdown'
@@ -57,6 +58,7 @@ const settingsStore = useSettingsStore()
 const docsStore = useDocumentsStore()
 const workspaceStore = useWorkspaceStore()
 const uiStore = useUiStore()
+const updaterStore = useUpdaterStore()
 
 const isSecondaryWindow =
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('window')
@@ -66,6 +68,7 @@ const unlisteners: UnlistenFn[] = []
 const paneRefs = ref<Partial<Record<PaneSlot, InstanceType<typeof EditorPane> | null>>>({})
 let imeComposing = false
 let sessionSaveTimer: ReturnType<typeof setTimeout> | null = null
+let startupUpdateTimer: ReturnType<typeof setTimeout> | null = null
 
 const activeDoc = computed(() => docsStore.activeDoc)
 const visibleSlots = computed(() => docsStore.visiblePaneSlots)
@@ -1382,6 +1385,17 @@ function setupCommandRegistry(): void {
       keywords: ['settings', 'preferences', 'sz'],
       run: () => ipc.openSettingsWindow(),
     },
+    {
+      id: 'app.checkForUpdates',
+      titleZh: '检查应用更新',
+      titleEn: 'Check for Updates',
+      category: '偏好',
+      keywords: ['update', 'upgrade', 'hot', 'release', 'gx', 'jcgx', '更新', '热更新'],
+      run: async () => {
+        await ipc.openSettingsWindow('general')
+        await updaterStore.checkForUpdates(false)
+      },
+    },
 
     ...Array.from({ length: 9 }, (_, idx) => ({
       id: `nav.tab.${idx + 1}`,
@@ -1501,8 +1515,47 @@ function onWindowBlur(): void {
   }
 }
 
+async function handlePrepareUpdateRelaunch(): Promise<void> {
+  const dirtyDocs = docsStore.docs.filter(
+    (d) => !d.isLargeFilePreview && (docsStore.isDirty(d) || (!d.boundPath && d.content.length > 0)),
+  )
+
+  if (!settingsStore.settings.keepDrafts && dirtyDocs.length > 0) {
+    try {
+      const win = getCurrentWindow()
+      await win.show()
+      await win.setFocus()
+    } catch {
+      // ignore focus error
+    }
+    docsStore.showToast(
+      `更新包已校验就绪：当前已关闭草稿保留且有 ${dirtyDocs.length} 篇未保存修改，请先保存后再点击更新。`,
+      true,
+    )
+    return
+  }
+
+  const flushOk = await docsStore.flushAllDirtyDrafts()
+  if (!isSecondaryWindow) {
+    const snap = docsStore.buildSessionSnapshot(uiStore.sidebarOpen, workspaceStore.roots)
+    await ipc.saveSession(snap).catch(() => {})
+  }
+
+  if (!flushOk) {
+    docsStore.showToast('写入草稿保护失败，已取消自动重启以防丢稿，请先手动保存。', true)
+    return
+  }
+
+  try {
+    await ipc.applyPreparedUpdateAndRelaunch()
+  } catch (err) {
+    docsStore.showToast(`启动更新替换失败：${parseIpcError(err).message}`, true)
+  }
+}
+
 onMounted(async () => {
   await settingsStore.init()
+  await updaterStore.init()
   setupCommandRegistry()
 
   if (!isSecondaryWindow) {
@@ -1564,7 +1617,16 @@ onMounted(async () => {
       await listen<void>('frostnote:request-close', () => {
         void handleGracefulExit()
       }),
+      await listen<void>('frostnote:prepare-update-relaunch', () => {
+        void handlePrepareUpdateRelaunch()
+      }),
     )
+
+    if (settingsStore.settings.autoCheckUpdates) {
+      startupUpdateTimer = setTimeout(() => {
+        void updaterStore.checkForUpdates(true)
+      }, 2500)
+    }
   }
 
   try {
@@ -1587,6 +1649,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   if (sessionSaveTimer) clearTimeout(sessionSaveTimer)
+  if (startupUpdateTimer) clearTimeout(startupUpdateTimer)
   setCommandExecutionHook(null)
   chordMatcher.reset()
   window.removeEventListener('keydown', onGlobalKeydown, true)
@@ -1597,6 +1660,7 @@ onBeforeUnmount(() => {
   for (const un of unlisteners) {
     un()
   }
+  updaterStore.dispose()
   settingsStore.dispose()
 })
 </script>

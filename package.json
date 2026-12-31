@@ -1,6 +1,6 @@
 {
   "name": "frost-note",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "private": true,
   "description": "QuickNote（快捷笔记）—— 独立、离线、极简且高效的 macOS / Windows 文本与代码编辑器",
   "type": "module",

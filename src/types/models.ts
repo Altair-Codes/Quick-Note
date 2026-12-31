@@ -471,6 +471,16 @@ export interface QuickExtFilePreviewResponse {
   skippedCount: number
 }
 
+export interface QuickExtCompanionStatus {
+  installed: boolean
+  appPath: string | null
+  version: string | null
+  bundleId: string
+  configPath: string | null
+  favoriteCount: number
+  releasesUrl: string
+}
+
 export type ExternalChangeState =
   | { status: 'unchanged' }
   | { status: 'deleted' }

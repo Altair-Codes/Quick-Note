@@ -33,8 +33,10 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::platform::{
-    current_platform, file_manager_label, open_https_url_in_browser, open_path_in_system_app,
+    current_platform, detect_quick_extensions_companion, file_manager_label,
+    launch_quick_extensions_app, open_https_url_in_browser, open_path_in_system_app,
     resolve_documents_dir, resolve_home_dir, reveal_path_in_os_file_manager, AppEnvironmentInfo,
+    QuickExtCompanionStatus,
 };
 use crate::state::AppState;
 use crate::updater::{self, UpdateStateSnapshot};
@@ -770,6 +772,34 @@ pub fn preview_quick_ext_import(
         items,
         skipped_count: preview.skipped_count,
     })
+}
+
+#[tauri::command]
+pub fn detect_quick_extensions() -> QuickExtCompanionStatus {
+    detect_quick_extensions_companion()
+}
+
+#[tauri::command]
+pub fn preview_installed_quick_ext_favorites() -> Result<QuickExtFilePreviewResponse, IpcError> {
+    let status = detect_quick_extensions_companion();
+    if !status.installed {
+        return Err(IpcError::simple(
+            "companion_not_installed",
+            "未检测到已安装的「快捷扩展 (QuickExtensions)」，无法直接同步常用目录。",
+        ));
+    }
+    let Some(cfg_path) = status.config_path else {
+        return Err(IpcError::simple(
+            "companion_config_missing",
+            "已检测到快捷扩展，但尚未找到其本地配置文件（请先打开一次快捷扩展）。",
+        ));
+    };
+    preview_quick_ext_import(cfg_path)
+}
+
+#[tauri::command]
+pub fn launch_quick_extensions() -> Result<(), IpcError> {
+    launch_quick_extensions_app().map_err(|msg| IpcError::simple("companion_launch_failed", msg))
 }
 
 // ===== P2 进阶命令：多窗口、多根搜索与批量替换、行级 Diff、Git 差异与项目符号索引 =====

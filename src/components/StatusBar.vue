@@ -197,7 +197,7 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
         aria-label="快捷笔记设置"
         @click.stop="openSettingsFromStatusBar"
       >
-        <Icon name="settings" :size="13.5" class="settings-gear-icon" />
+        <Icon name="settings" :size="16" class="settings-gear-icon" />
         <span v-if="updaterStore.hasUpdate" class="update-dot" aria-hidden="true" />
       </button>
 
@@ -413,18 +413,25 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
 
 .status-settings-btn {
   position: relative;
-  width: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   justify-content: center;
   flex-shrink: 0;
+  color: var(--text-primary);
+  opacity: 0.78;
+}
+
+.status-settings-btn:hover {
+  opacity: 1;
 }
 
 .update-dot {
   position: absolute;
   top: 2px;
   right: 2px;
-  width: 6px;
-  height: 6px;
+  width: 6.5px;
+  height: 6.5px;
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 0 1.5px var(--bg-statusbar);

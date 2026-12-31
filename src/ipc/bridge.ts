@@ -24,6 +24,7 @@ import type {
   MigrationStatusResponse,
   ProjectReplacePreview,
   ProjectSearchResult,
+  QuickExtCompanionStatus,
   QuickExtFilePreviewResponse,
   ReferenceMatch,
   ReplaceApplyReport,
@@ -341,6 +342,10 @@ export const ipc = {
   checkPathKind: (path: string) => invoke<'file' | 'dir' | 'missing'>('check_path_kind', { path }),
   previewQuickExtImport: (jsonPath: string) =>
     invoke<QuickExtFilePreviewResponse>('preview_quick_ext_import', { jsonPath }),
+  detectQuickExtensions: () => invoke<QuickExtCompanionStatus>('detect_quick_extensions'),
+  previewInstalledQuickExtFavorites: () =>
+    invoke<QuickExtFilePreviewResponse>('preview_installed_quick_ext_favorites'),
+  launchQuickExtensions: () => invoke<void>('launch_quick_extensions'),
 
   pickOpenFiles: async (): Promise<string[]> => {
     const selected = await openDialog({

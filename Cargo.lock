@@ -1095,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "frostnote"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
@@ -1118,7 +1118,7 @@ dependencies = [
 
 [[package]]
 name = "frostnote-core"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "chrono",
  "encoding_rs",
@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "frostnote-fs"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "blake3",
  "chrono",
@@ -1145,7 +1145,7 @@ dependencies = [
 
 [[package]]
 name = "frostnote-workspace"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "blake3",
  "chrono",

@@ -144,7 +144,7 @@ function buildEditorOptions(): monaco.editor.IStandaloneEditorConstructionOption
     cursorSmoothCaretAnimation: 'on',
     cursorWidth: 2,
     padding: {
-      top: isPlain ? 28 : 14,
+      top: uiStore.distractionFree ? 16 : isPlain ? 28 : 14,
       bottom: 64,
     },
     tabSize: opts.tabSize,

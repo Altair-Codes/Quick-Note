@@ -7,6 +7,7 @@ import SpringSegmentedControl from './components/SpringSegmentedControl.vue'
 import { THEME_PRESETS } from './styles/themes'
 import { useSettingsStore, createDefaultSettings } from './stores/settings'
 import { useUpdaterStore } from './stores/updater'
+import { useCompanionStore } from './stores/companion'
 import { ipc, parseIpcError } from './ipc/bridge'
 import {
   buildEffectiveBindings,
@@ -50,6 +51,7 @@ function resolveInitialSettingsTab(): SettingsTab {
 
 const settingsStore = useSettingsStore()
 const updaterStore = useUpdaterStore()
+const companionStore = useCompanionStore()
 const activeTab = ref<SettingsTab>(resolveInitialSettingsTab())
 let unlistenSettingsTab: UnlistenFn | null = null
 const searchQuery = ref('')
@@ -275,6 +277,7 @@ function onCaptureShortcutKeydown(ev: KeyboardEvent): void {
 onMounted(async () => {
   await settingsStore.init()
   await updaterStore.init()
+  void companionStore.refreshQuickExtStatus()
   await refreshPreview()
   excludeInput.value = s.value.excludePatterns.join(', ')
   try {
@@ -455,6 +458,36 @@ async function chooseQuickExtImportFile(): Promise<void> {
     importPreview.value = await ipc.previewQuickExtImport(path)
   } catch (err) {
     notify(parseIpcError(err).message, true)
+  }
+}
+
+async function syncFromInstalledQuickExt(): Promise<void> {
+  const st = await companionStore.refreshQuickExtStatus()
+  if (!st.installed) {
+    notify('未检测到已安装的「快捷扩展 (QuickExtensions)」', true)
+    return
+  }
+  try {
+    importPreview.value = await ipc.previewInstalledQuickExtFavorites()
+  } catch (err) {
+    notify(parseIpcError(err).message, true)
+  }
+}
+
+async function launchInstalledQuickExt(): Promise<void> {
+  try {
+    await ipc.launchQuickExtensions()
+  } catch (err) {
+    notify(parseIpcError(err).message, true)
+  }
+}
+
+async function openQuickExtDownloadPage(): Promise<void> {
+  const url = companionStore.quickExt.releasesUrl
+  try {
+    await ipc.openReleasesPage(url)
+  } catch {
+    window.open(url, '_blank', 'noopener,noreferrer')
   }
 }
 
@@ -905,6 +938,51 @@ async function closeSettingsWindow(): Promise<void> {
 
           <h2 class="group-heading">快捷扩展与常用目录</h2>
           <section class="grouped-card glass-surface">
+            <div class="pref-row">
+              <div class="pref-label">
+                <span>联动状态</span>
+                <span
+                  v-if="companionStore.quickExt.installed"
+                  class="companion-pill installed tabular-nums"
+                >
+                  已检测到快捷扩展{{
+                    companionStore.quickExt.version ? ` v${companionStore.quickExt.version}` : ''
+                  }}
+                </span>
+                <span v-else class="companion-pill missing">
+                  未检测到快捷扩展
+                </span>
+              </div>
+              <div class="pref-control">
+                <template v-if="companionStore.quickExt.installed">
+                  <button
+                    class="btn-primary"
+                    :disabled="!companionStore.quickExt.configPath"
+                    @click="syncFromInstalledQuickExt"
+                  >
+                    一键同步常用目录{{
+                      companionStore.quickExt.favoriteCount
+                        ? ` (${companionStore.quickExt.favoriteCount})`
+                        : ''
+                    }}
+                  </button>
+                  <button class="btn-quiet" @click="launchInstalledQuickExt">打开快捷扩展</button>
+                </template>
+                <template v-else>
+                  <button class="btn-quiet" @click="openQuickExtDownloadPage">
+                    下载快捷扩展…
+                  </button>
+                </template>
+                <button
+                  class="btn-quiet"
+                  :disabled="companionStore.checking"
+                  @click="companionStore.refreshQuickExtStatus()"
+                >
+                  {{ companionStore.checking ? '检测中…' : '重新检测' }}
+                </button>
+              </div>
+            </div>
+
             <div class="pref-row">
               <div class="pref-label">显示常用目录</div>
               <div class="pref-control">
@@ -2096,6 +2174,23 @@ async function closeSettingsWindow(): Promise<void> {
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.companion-pill {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.companion-pill.installed {
+  background: rgba(47, 158, 68, 0.14);
+  color: #2f9e44;
+}
+
+.companion-pill.missing {
+  background: var(--bg-badge);
+  color: var(--text-muted);
 }
 
 .muted-text {

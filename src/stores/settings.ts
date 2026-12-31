@@ -78,7 +78,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const env = ref<AppEnvironmentInfo>({
     appName: 'QuickNote',
     displayNameZh: '快捷笔记',
-    version: '0.1.8',
+    version: '0.1.9',
     platform: navigator.platform.toLowerCase().includes('mac') ? 'macos' : 'windows',
     fileManagerName: navigator.platform.toLowerCase().includes('mac') ? 'Finder' : '资源管理器',
     documentsDir: '',

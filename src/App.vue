@@ -19,6 +19,7 @@ import { useDocumentsStore } from './stores/documents'
 import { useWorkspaceStore } from './stores/workspace'
 import { useUiStore } from './stores/ui'
 import { useUpdaterStore } from './stores/updater'
+import { useCompanionStore } from './stores/companion'
 import { ipc, parseIpcError } from './ipc/bridge'
 import { buildEffectiveBindings, ChordKeymapMatcher } from './commands/keymap'
 import { isMarkdownDocument } from './editor/markdown'
@@ -59,6 +60,7 @@ const docsStore = useDocumentsStore()
 const workspaceStore = useWorkspaceStore()
 const uiStore = useUiStore()
 const updaterStore = useUpdaterStore()
+const companionStore = useCompanionStore()
 
 const isSecondaryWindow =
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('window')
@@ -1396,6 +1398,55 @@ function setupCommandRegistry(): void {
         await updaterStore.checkForUpdates(false)
       },
     },
+    {
+      id: 'companion.openQuickExtensions',
+      titleZh: '打开快捷扩展 (QuickExtensions)',
+      titleEn: 'Open QuickExtensions Companion',
+      category: '偏好',
+      keywords: ['quickextensions', 'companion', 'kj', 'kjkz', '快捷扩展'],
+      run: async () => {
+        const st = await companionStore.refreshQuickExtStatus()
+        if (!st.installed) {
+          docsStore.showToast('未检测到已安装的「快捷扩展 (QuickExtensions)」', true)
+          return
+        }
+        try {
+          await ipc.launchQuickExtensions()
+        } catch (err) {
+          docsStore.showToast(parseIpcError(err).message, true)
+        }
+      },
+    },
+    {
+      id: 'companion.syncQuickExtensionsFavorites',
+      titleZh: '从快捷扩展同步常用目录',
+      titleEn: 'Sync Favorite Folders from QuickExtensions',
+      category: '偏好',
+      keywords: ['quickextensions', 'favorites', 'sync', 'tb', 'cyml', '常用目录'],
+      run: async () => {
+        const st = await companionStore.refreshQuickExtStatus()
+        if (!st.installed) {
+          docsStore.showToast('未检测到已安装的「快捷扩展 (QuickExtensions)」', true)
+          return
+        }
+        try {
+          const preview = await ipc.previewInstalledQuickExtFavorites()
+          const folders = preview.items.map((x) => x.folder)
+          if (folders.length === 0) {
+            docsStore.showToast('快捷扩展中暂无常用目录可同步')
+            return
+          }
+          await settingsStore.updateSettings((d) => {
+            d.quickExtensions.importedFavorites = folders
+            d.quickExtensions.showFavoriteFolders = true
+            d.quickExtensions.lastImportedAt = new Date().toLocaleString('zh-CN')
+          })
+          docsStore.showToast(`已从快捷扩展同步 ${folders.length} 个常用目录`)
+        } catch (err) {
+          docsStore.showToast(parseIpcError(err).message, true)
+        }
+      },
+    },
 
     ...Array.from({ length: 9 }, (_, idx) => ({
       id: `nav.tab.${idx + 1}`,
@@ -1457,6 +1508,31 @@ function onGlobalKeydown(ev: KeyboardEvent): void {
       uiStore.closePopovers()
       focusActiveEditor()
       return
+    }
+
+    const modalOpen = Boolean(
+      uiStore.saveSheet ||
+        uiStore.closePrompt ||
+        uiStore.saveErrorPrompt ||
+        uiStore.unsupportedFilePrompt ||
+        uiStore.exitUnsavedPrompt ||
+        uiStore.exitFlushFailedPrompt ||
+        uiStore.migrationConflict,
+    )
+    if (!modalOpen && uiStore.distractionFree) {
+      const hasActiveMonacoOverlay = Boolean(
+        document.querySelector(
+          '.monaco-editor .find-widget.visible, .monaco-editor .suggest-widget.visible, .monaco-editor .parameter-hints-widget.visible',
+        ),
+      )
+      const hasMultiCursor = (getFocusedEditor()?.getSelections()?.length ?? 0) > 1
+      if (!hasActiveMonacoOverlay && !hasMultiCursor) {
+        ev.preventDefault()
+        ev.stopPropagation()
+        uiStore.distractionFree = false
+        focusActiveEditor()
+        return
+      }
     }
   }
 
@@ -1556,6 +1632,9 @@ async function handlePrepareUpdateRelaunch(): Promise<void> {
 onMounted(async () => {
   await settingsStore.init()
   await updaterStore.init()
+  if (!isSecondaryWindow) {
+    void companionStore.refreshQuickExtStatus()
+  }
   setupCommandRegistry()
 
   if (!isSecondaryWindow) {
@@ -1672,6 +1751,24 @@ onBeforeUnmount(() => {
       @request-close-tab="handleCloseTabRequest"
     />
 
+    <!-- 专注模式顶部安全拖拽条：与 48px 标题栏等高，彻底隔开红绿灯与右上角退出按钮，永不遮挡正文 -->
+    <div
+      v-else
+      class="zen-topbar"
+      data-tauri-drag-region
+    >
+      <div class="zen-topbar-spacer" data-tauri-drag-region />
+      <button
+        class="exit-zen-pill glass-capsule"
+        title="退出专注模式 (Esc)"
+        aria-label="退出专注模式"
+        @click.stop="uiStore.distractionFree = false; focusActiveEditor()"
+      >
+        <span>退出专注模式</span>
+        <kbd class="zen-esc-kbd">Esc</kbd>
+      </button>
+    </div>
+
     <div class="workspace-body">
       <Transition name="sidebar-float">
         <Sidebar v-if="sidebarVisible" />
@@ -1749,14 +1846,6 @@ onBeforeUnmount(() => {
     </div>
 
     <StatusBar v-if="!uiStore.distractionFree" />
-
-    <button
-      v-if="uiStore.distractionFree"
-      class="exit-zen-pill glass-capsule"
-      @click="uiStore.distractionFree = false"
-    >
-      退出专注模式
-    </button>
 
     <DynamicIslandToast :toast="docsStore.toastMessage" />
 
@@ -1877,21 +1966,58 @@ onBeforeUnmount(() => {
   height: 22px;
 }
 
+.zen-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: var(--titlebar-height);
+  padding: 0 14px;
+  background: var(--bg-canvas);
+  flex-shrink: 0;
+  z-index: 30;
+}
+
+.zen-topbar-spacer {
+  flex: 1;
+  height: 100%;
+}
+
 .exit-zen-pill {
-  position: fixed;
-  top: 12px;
-  right: 16px;
-  padding: 5px 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 12px;
   border-radius: 999px;
   font-size: 11.5px;
   color: var(--text-secondary);
-  opacity: 0.55;
-  transition: opacity 160ms var(--ease-apple-out), color 160ms ease;
-  z-index: 120;
+  opacity: 0.62;
+  transition: opacity 160ms var(--ease-apple-out), color 160ms ease, transform 120ms var(--ease-apple-out);
+  flex-shrink: 0;
 }
 
 .exit-zen-pill:hover {
   opacity: 1;
   color: var(--text-primary);
+}
+
+.exit-zen-pill:active {
+  transform: scale(0.96);
+}
+
+.zen-esc-kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--bg-badge);
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .exit-zen-pill {
+    transition: none;
+  }
 }
 </style>

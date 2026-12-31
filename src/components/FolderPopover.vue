@@ -4,11 +4,13 @@ import Icon from './Icon.vue'
 import { useDocumentsStore, dirnameOf } from '../stores/documents'
 import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
+import { useCompanionStore } from '../stores/companion'
 import { ipc, parseIpcError } from '../ipc/bridge'
 
 const docsStore = useDocumentsStore()
 const settingsStore = useSettingsStore()
 const uiStore = useUiStore()
+const companionStore = useCompanionStore()
 
 const doc = computed(() => docsStore.activeDoc)
 const defaultDirPath = computed(() => settingsStore.effectiveDefaultSaveDir)
@@ -45,7 +47,27 @@ async function pickCustomDirForDoc(): Promise<void> {
 
 async function openDefaultDirSettings(): Promise<void> {
   uiStore.folderPopoverOpen = false
-  await ipc.openSettingsWindow()
+  await ipc.openSettingsWindow('save')
+}
+
+async function quickSyncQuickExtFavorites(): Promise<void> {
+  uiStore.folderPopoverOpen = false
+  try {
+    const preview = await ipc.previewInstalledQuickExtFavorites()
+    const folders = preview.items.map((x) => x.folder)
+    if (folders.length === 0) {
+      docsStore.showToast('快捷扩展中暂无常用目录可同步')
+      return
+    }
+    await settingsStore.updateSettings((d) => {
+      d.quickExtensions.importedFavorites = folders
+      d.quickExtensions.showFavoriteFolders = true
+      d.quickExtensions.lastImportedAt = new Date().toLocaleString('zh-CN')
+    })
+    docsStore.showToast(`已从快捷扩展同步 ${folders.length} 个常用目录`)
+  } catch (err) {
+    docsStore.showToast(parseIpcError(err).message, true)
+  }
 }
 
 async function revealCurrent(): Promise<void> {
@@ -143,6 +165,14 @@ async function copyBoundPath(): Promise<void> {
         <Icon name="folder-plus" :size="15" class="mono-glyph" />
         <span class="row-label">其他位置…</span>
       </button>
+      <button
+        v-if="companionStore.quickExt.installed && companionStore.quickExt.favoriteCount > 0"
+        class="popover-row subtle"
+        @click="quickSyncQuickExtFavorites"
+      >
+        <Icon name="sparkles" :size="15" class="mono-glyph" />
+        <span class="row-label">同步快捷扩展常用目录…</span>
+      </button>
       <button class="popover-row subtle" @click="openDefaultDirSettings">
         <Icon name="settings" :size="15" class="mono-glyph" />
         <span class="row-label">设置默认目录…</span>
@@ -190,7 +220,7 @@ async function copyBoundPath(): Promise<void> {
 
 .popover-arrow {
   position: absolute;
-  left: 56px;
+  left: 58px;
   bottom: -5.5px;
   width: 11px;
   height: 11px;

@@ -374,7 +374,7 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
   padding: 0 12px;
   background: var(--bg-statusbar);
   border-top: 1px solid var(--border-hairline);
-  font-size: 11.5px;
+  font-size: var(--font-size-caption, 11px);
   color: var(--text-secondary);
   flex-shrink: 0;
   z-index: 25;
@@ -394,8 +394,8 @@ async function applyLineEnding(eol: LineEnding): Promise<void> {
   gap: 4px;
   height: 22px;
   padding: 0 7px;
-  border-radius: 6px;
-  font-size: 11.5px;
+  border-radius: var(--radius-sm, 6px);
+  font-size: var(--font-size-caption, 11px);
   color: var(--text-secondary);
   transition: background-color 120ms ease, color 120ms ease, transform 110ms var(--ease-apple-out);
   white-space: nowrap;

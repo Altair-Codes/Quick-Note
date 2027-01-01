@@ -14,6 +14,7 @@ import {
   revealLineInFocusedEditor,
 } from '../editor/monaco-adapter'
 import { clipboardHistory, recordJumpLocation } from '../editor/pro-editing'
+import { highlightMatchedSegments } from '../utils/highlight'
 import { ipc } from '../ipc/bridge'
 import type { DocumentSymbol, FuzzyFileMatch } from '../types/models'
 
@@ -25,9 +26,14 @@ const workspace = useWorkspaceStore()
 const inputRef = ref<HTMLInputElement | null>(null)
 const query = ref('')
 const selectedIndex = ref(0)
+const staggerSeq = ref(0)
+const staggerActive = ref(false)
 const projectMatches = ref<FuzzyFileMatch[]>([])
 const fileSymbols = ref<DocumentSymbol[]>([])
 const projectSymbols = ref<DocumentSymbol[]>([])
+
+const MAX_STAGGER_ITEMS = 8
+const STAGGER_STEP_MS = 12
 
 const placeholderText = computed(() => {
   switch (uiStore.paletteMode) {
@@ -278,15 +284,20 @@ watch(
     projectSymbols.value = []
     fileSymbols.value = []
     if (mode) {
+      staggerSeq.value += 1
+      staggerActive.value = true
       if (mode === 'file_symbols') void loadFileSymbols()
       if (mode === 'quick_open' || mode === 'project_symbols') refreshAsyncPaletteData()
       void nextTick(() => inputRef.value?.focus())
+    } else {
+      staggerActive.value = false
     }
   },
 )
 
 watch(query, () => {
   selectedIndex.value = 0
+  staggerActive.value = false
   if (uiStore.paletteMode === 'quick_open' || uiStore.paletteMode === 'project_symbols') {
     refreshAsyncPaletteData()
   }
@@ -358,18 +369,42 @@ function onKeydown(ev: KeyboardEvent): void {
           仅切换当前编辑器语法高亮，不修改磁盘文件后缀；更改文件类型请使用「另存为其他格式…」。
         </div>
 
-        <div v-if="uiStore.paletteMode !== 'goto_line'" class="palette-list">
+        <div v-if="uiStore.paletteMode !== 'goto_line'" :key="staggerSeq" class="palette-list">
           <button
             v-for="(row, idx) in rows"
             :key="row.key"
             class="palette-row"
-            :class="{ selected: idx === selectedIndex }"
+            :class="{
+              selected: idx === selectedIndex,
+              'is-staggered': staggerActive && idx < MAX_STAGGER_ITEMS,
+            }"
+            :style="
+              staggerActive && idx < MAX_STAGGER_ITEMS
+                ? { animationDelay: `${idx * STAGGER_STEP_MS}ms` }
+                : undefined
+            "
             @mouseenter="selectedIndex = idx"
             @click="selectedIndex = idx; confirmCurrent()"
           >
             <div class="palette-row-main">
-              <span class="palette-title">{{ row.title }}</span>
-              <span v-if="row.subtitle" class="palette-sub">{{ row.subtitle }}</span>
+              <span class="palette-title">
+                <template
+                  v-for="(seg, sIdx) in highlightMatchedSegments(row.title, query)"
+                  :key="sIdx"
+                >
+                  <mark v-if="seg.matched" class="palette-match">{{ seg.text }}</mark>
+                  <template v-else>{{ seg.text }}</template>
+                </template>
+              </span>
+              <span v-if="row.subtitle" class="palette-sub">
+                <template
+                  v-for="(seg, sIdx) in highlightMatchedSegments(row.subtitle, query)"
+                  :key="sIdx"
+                >
+                  <mark v-if="seg.matched" class="palette-match">{{ seg.text }}</mark>
+                  <template v-else>{{ seg.text }}</template>
+                </template>
+              </span>
             </div>
             <span v-if="row.shortcut" class="palette-kbd tabular-nums">{{ row.shortcut }}</span>
           </button>
@@ -403,10 +438,8 @@ function onKeydown(ev: KeyboardEvent): void {
 .palette-box {
   width: min(580px, calc(100vw - 32px));
   border-radius: var(--radius-shell, 14px);
-  backdrop-filter: blur(var(--glass-blur, 22px)) saturate(var(--glass-saturate, 185%));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 22px)) saturate(var(--glass-saturate, 185%));
   box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
+    inset 0 1px 0 var(--glass-popover-highlight, var(--glass-highlight)),
     var(--shadow-dialog);
   overflow: hidden;
   transform-origin: top center;
@@ -420,7 +453,7 @@ function onKeydown(ev: KeyboardEvent): void {
 .palette-input {
   width: 100%;
   height: 32px;
-  font-size: 13.5px;
+  font-size: var(--font-size-title, 15px);
   border: none;
   background: transparent;
   padding: 0 4px;
@@ -432,7 +465,7 @@ function onKeydown(ev: KeyboardEvent): void {
 
 .palette-mode-hint {
   padding: 6px 14px;
-  font-size: 11.5px;
+  font-size: var(--font-size-caption, 11px);
   color: var(--text-secondary);
   background: var(--bg-hover);
   border-bottom: 1px solid var(--border-hairline);
@@ -445,37 +478,67 @@ function onKeydown(ev: KeyboardEvent): void {
 }
 
 .palette-row {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  padding: 7px 10px;
+  padding: 7px 10px 7px 12px;
   border-radius: var(--radius-item, 8px);
   text-align: left;
   color: var(--text-primary);
   transition:
     background-color 110ms ease,
     color 110ms ease,
-    transform 100ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform 100ms var(--ease-apple-out);
+}
+
+.palette-row::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: var(--selection-indicator-width, 3px);
+  border-radius: var(--selection-indicator-radius, 2px);
+  background: var(--selection-indicator, var(--accent));
+  opacity: 0;
+  transform: scaleY(0.45);
+  transition: opacity 130ms var(--ease-apple-out), transform 160ms var(--ease-apple-out);
+}
+
+.palette-row.is-staggered {
+  animation: palette-row-enter 180ms var(--ease-apple-out) both;
+}
+
+@keyframes palette-row-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .palette-row:active {
   transform: scale(0.99);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .palette-row {
-    transition: none;
-  }
-  .palette-row:active {
-    transform: none;
-  }
+.palette-row.selected {
+  background: var(--selection-bg, var(--accent-soft));
+  color: var(--text-primary);
 }
 
-.palette-row.selected {
-  background: var(--accent);
-  color: var(--text-on-accent);
+.palette-row.selected::before {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.palette-row.selected .palette-title {
+  color: var(--selection-fg, var(--accent));
 }
 
 .palette-row-main {
@@ -485,7 +548,7 @@ function onKeydown(ev: KeyboardEvent): void {
 }
 
 .palette-title {
-  font-size: 13px;
+  font-size: var(--font-size-body, 13px);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -493,7 +556,7 @@ function onKeydown(ev: KeyboardEvent): void {
 }
 
 .palette-sub {
-  font-size: 11px;
+  font-size: var(--font-size-caption, 11px);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -501,27 +564,52 @@ function onKeydown(ev: KeyboardEvent): void {
 }
 
 .palette-row.selected .palette-sub {
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--text-secondary);
+}
+
+.palette-match {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.palette-row.selected .palette-match {
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
 }
 
 .palette-kbd {
-  font-size: 11px;
+  font-size: var(--font-size-caption, 11px);
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm, 6px);
   background: var(--bg-badge);
   color: var(--text-secondary);
   flex-shrink: 0;
 }
 
 .palette-row.selected .palette-kbd {
-  background: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .palette-empty,
 .goto-hint {
   padding: 14px 16px;
-  font-size: 12px;
+  font-size: var(--font-size-body, 13px);
   color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .palette-row,
+  .palette-row::before {
+    transition: none;
+  }
+  .palette-row.is-staggered {
+    animation: none;
+  }
+  .palette-row:active {
+    transform: none;
+  }
 }
 </style>

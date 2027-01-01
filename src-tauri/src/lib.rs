@@ -125,6 +125,8 @@ pub fn run() {
             commands::save_document,
             commands::save_document_as,
             commands::save_to_target,
+            commands::save_pasted_image,
+            commands::read_markdown_relative_image,
             commands::check_document_external_change,
             commands::save_draft,
             commands::load_draft,

@@ -4,8 +4,12 @@ import * as monaco from 'monaco-editor'
 import { useDocumentsStore } from '../stores/documents'
 import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
-import { ipc } from '../ipc/bridge'
+import { ipc, parseIpcError } from '../ipc/bridge'
 import { initMonacoOfflineEnvironment, syncMonacoTheme } from '../editor/monaco-env'
+import {
+  handleMarkdownImagePasteFlow,
+  interceptEditorContainerImagePaste,
+} from '../editor/image-paste'
 import {
   ensureMonacoModel,
   registerPaneEditor,
@@ -45,6 +49,7 @@ const docsStore = useDocumentsStore()
 const settingsStore = useSettingsStore()
 const uiStore = useUiStore()
 
+const paneRootRef = ref<HTMLElement | null>(null)
 const editorHostRef = ref<HTMLElement | null>(null)
 const diffHostRef = ref<HTMLElement | null>(null)
 const showDiffView = ref(false)
@@ -420,11 +425,80 @@ function attachDocument(doc: EditorDocument): void {
 }
 
 function mountEditor(): void {
-  if (!editorHostRef.value) return
+  const hostEl = editorHostRef.value
+  if (!hostEl) return
   initMonacoOfflineEnvironment()
   syncCurrentMonacoTheme()
 
-  editor = monaco.editor.create(editorHostRef.value, buildEditorOptions())
+  // 关键顺序约束：Monaco 在 `monaco.editor.create(hostEl, ...)` 内会给 `hostEl` 注册 capture 阶段
+  // `paste` 监听（CopyPasteController）并调用 `stopImmediatePropagation()` 把图片吞成文件名纯文本。
+  // 因此必须将图片拦截监听注册在更外层的 `paneRootRef`（且位于 `monaco.editor.create` 之前），
+  // 确保 DOM 捕获阶段绝对优先于 Monaco 拦截图片并阻断传播，同时保持普通文本粘贴直通 Monaco。
+  const pasteCaptureEl = paneRootRef.value ?? hostEl
+  const onPasteImage = (ev: ClipboardEvent) => {
+    const candidate = interceptEditorContainerImagePaste({
+      ev,
+      editorHostEl: hostEl,
+      languageId: props.doc.languageId,
+      title: props.doc.title,
+      disabled: !editor || showDiffView.value || props.doc.isLargeFilePreview,
+    })
+    if (!candidate || !editor) return
+
+    const docId = props.doc.docId
+    const targetEditor = editor
+    const capturedSelections = targetEditor.getSelections()
+
+    void handleMarkdownImagePasteFlow({
+      docId,
+      candidate,
+      deps: {
+        savePastedImage: (documentPath, bytes, filenamePrefix) =>
+          ipc.savePastedImage(documentPath, bytes, filenamePrefix),
+        requestDocumentSave: (id) => docsStore.requestManualSave(id, 'save'),
+        getDocumentBoundPath: (id) =>
+          docsStore.docs.find((d) => d.docId === id)?.boundPath ?? null,
+        insertMarkdownAtCursor: (markdown) => {
+          const liveDoc = docsStore.docs.find((d) => d.docId === docId)
+          if (!liveDoc) return false
+          if (editor && editor === targetEditor && currentBoundDocId === docId) {
+            const sels = editor.getSelections() ?? capturedSelections
+            if (sels && sels.length > 0) {
+              const edits = sels.map((range) => ({
+                range,
+                text: markdown,
+                forceMoveMarkers: true,
+              }))
+              editor.executeEdits('frostnote-image-paste', edits)
+              editor.focus()
+              return true
+            }
+          }
+          // 兜底：若焦点已切换但原模型仍在，直接在末尾追加
+          const model = ensureMonacoModel(docId, liveDoc.content, liveDoc.languageId)
+          const lastLine = model.getLineCount()
+          const lastCol = model.getLineMaxColumn(lastLine)
+          const prefix = lastCol > 1 ? '\n' : ''
+          model.pushEditOperations(
+            [],
+            [
+              {
+                range: new monaco.Range(lastLine, lastCol, lastLine, lastCol),
+                text: `${prefix}${markdown}`,
+              },
+            ],
+            () => null,
+          )
+          return true
+        },
+        showToast: (text, isError) => docsStore.showToast(text, isError),
+        parseErrorMessage: (err) => parseIpcError(err).message,
+      },
+    })
+  }
+  pasteCaptureEl.addEventListener('paste', onPasteImage, true)
+
+  editor = monaco.editor.create(hostEl, buildEditorOptions())
   registerPaneEditor(props.pane, editor)
 
   // 监听编辑器内复制/剪切填充历史剪贴板
@@ -439,6 +513,7 @@ function mountEditor(): void {
   }
   domNode?.addEventListener('copy', onCopyOrCut)
   domNode?.addEventListener('cut', onCopyOrCut)
+
   const onScrollInteract = () => {
     emit('scroll-interact')
   }
@@ -450,6 +525,7 @@ function mountEditor(): void {
   disposables.push(
     {
       dispose() {
+        pasteCaptureEl.removeEventListener('paste', onPasteImage, true)
         domNode?.removeEventListener('copy', onCopyOrCut)
         domNode?.removeEventListener('cut', onCopyOrCut)
         domNode?.removeEventListener('wheel', onScrollInteract)
@@ -543,7 +619,7 @@ function mountEditor(): void {
       }
       editor.layout({ width: rect.width, height: rect.height })
     })
-    resizeObserver.observe(editorHostRef.value)
+    resizeObserver.observe(hostEl)
   }
 }
 
@@ -709,7 +785,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="editor-pane" :class="{ 'plain-canvas': viewOpts.isPlainText }">
+  <div ref="paneRootRef" class="editor-pane" :class="{ 'plain-canvas': viewOpts.isPlainText }">
     <!-- 外部修改冲突提示条 -->
     <div v-if="doc.externalConflict" class="conflict-bar">
       <span class="conflict-text">磁盘上的文件已被其他程序修改，已暂停自动保存以防覆盖。</span>
@@ -962,7 +1038,7 @@ defineExpose({
 }
 
 .hunk-new {
-  color: #2f9e44;
+  color: var(--success);
   white-space: pre-wrap;
 }
 

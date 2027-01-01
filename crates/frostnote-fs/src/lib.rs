@@ -3,6 +3,7 @@ pub mod draft;
 pub mod error;
 pub mod format_guard;
 pub mod identity;
+pub mod image_asset;
 pub mod large_file;
 pub mod migration;
 pub mod queue;
@@ -21,6 +22,11 @@ pub use format_guard::{
 pub use identity::{
     check_external_change, read_file_document, read_file_identity, ExternalChangeState,
     FileIdentity, LoadedDocument,
+};
+pub use image_asset::{
+    detect_supported_image_format, read_document_relative_image, save_pasted_image_asset,
+    save_pasted_image_asset_at, LoadedImageAsset, SavedImageAsset, SupportedImageFormat,
+    DEFAULT_ASSETS_DIR_NAME, MAX_IMAGE_ASSET_BYTES,
 };
 pub use large_file::{
     inspect_file_size, read_large_file_chunk, search_large_file_stream, LargeFileChunk,

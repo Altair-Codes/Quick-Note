@@ -4,7 +4,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import Icon from './components/Icon.vue'
 import SpringSegmentedControl from './components/SpringSegmentedControl.vue'
-import { THEME_PRESETS } from './styles/themes'
+import { THEME_PRESETS, getThemePreset } from './styles/themes'
 import { useSettingsStore, createDefaultSettings } from './stores/settings'
 import { useUpdaterStore } from './stores/updater'
 import { useCompanionStore } from './stores/companion'
@@ -219,11 +219,17 @@ const currentThemePreset = computed<ThemePresetId>(
   () => s.value.appearance.themePreset || 'classic',
 )
 
+const activePresetSpec = computed(() => getThemePreset(currentThemePreset.value))
+
 watch(
-  [effectiveDark, isMac, () => s.value.appearance.themePreset, () => s.value.customTheme],
+  [
+    effectiveDark,
+    isMac,
+    () => settingsStore.reducedTransparency,
+    () => s.value.appearance.themePreset,
+    () => s.value.customTheme,
+  ],
   () => {
-    document.documentElement.dataset.theme = effectiveDark.value ? 'dark' : 'light'
-    document.documentElement.dataset.preset = s.value.appearance.themePreset || 'classic'
     document.documentElement.dataset.platform = isMac.value ? 'macos' : 'windows'
     settingsStore.applyCustomThemeCss(effectiveDark.value)
   },
@@ -672,7 +678,7 @@ async function closeSettingsWindow(): Promise<void> {
 
 <template>
   <div class="settings-shell">
-    <aside class="settings-sidebar glass-surface" data-tauri-drag-region>
+    <aside class="settings-sidebar glass-sidebar" data-tauri-drag-region>
       <div class="sidebar-top-space" data-tauri-drag-region />
 
       <div class="sidebar-search">
@@ -740,7 +746,7 @@ async function closeSettingsWindow(): Promise<void> {
         <!-- 1. 文件与保存（首屏精简 4 项主设置 + 可展开编码/换行/命名高级区） -->
         <template v-if="activeTab === 'save'">
           <h2 class="group-heading">文件与保存</h2>
-          <section class="grouped-card glass-surface">
+          <section class="grouped-card elevated-card">
             <div class="pref-row">
               <div class="pref-label">默认目录</div>
               <div class="pref-control">
@@ -848,7 +854,7 @@ async function closeSettingsWindow(): Promise<void> {
               <span>编码、换行、命名与高级保存选项</span>
             </button>
 
-            <section v-if="advancedSaveExpanded" class="grouped-card glass-surface" style="margin-top: 8px">
+            <section v-if="advancedSaveExpanded" class="grouped-card elevated-card" style="margin-top: 8px">
               <div class="pref-row">
                 <div class="pref-label">默认编码与换行符</div>
                 <div class="pref-control">
@@ -937,19 +943,19 @@ async function closeSettingsWindow(): Promise<void> {
           </div>
 
           <h2 class="group-heading">快捷扩展与常用目录</h2>
-          <section class="grouped-card glass-surface">
+          <section class="grouped-card elevated-card">
             <div class="pref-row">
               <div class="pref-label">
                 <span>联动状态</span>
                 <span
                   v-if="companionStore.quickExt.installed"
-                  class="companion-pill installed tabular-nums"
+                  class="status-inline-note is-ok tabular-nums"
                 >
                   已检测到快捷扩展{{
                     companionStore.quickExt.version ? ` v${companionStore.quickExt.version}` : ''
                   }}
                 </span>
-                <span v-else class="companion-pill missing">
+                <span v-else class="status-inline-note">
                   未检测到快捷扩展
                 </span>
               </div>
@@ -1000,8 +1006,8 @@ async function closeSettingsWindow(): Promise<void> {
 
             <div class="pref-row">
               <div class="pref-label">
-                快捷扩展导入
-                <span v-if="s.quickExtensions.importedFavorites.length" class="sub-badge">
+                <span>快捷扩展导入</span>
+                <span v-if="s.quickExtensions.importedFavorites.length" class="count-inline tabular-nums">
                   已导入 {{ s.quickExtensions.importedFavorites.length }} 项
                 </span>
               </div>
@@ -1041,7 +1047,7 @@ async function closeSettingsWindow(): Promise<void> {
             在保存菜单中显示快捷扩展里的常用目录（一次性导入名称与路径，不读取对方私有配置或凭据；停用后不影响独立编辑与保存）。
           </p>
 
-          <section v-if="importPreview" class="import-preview-card glass-surface">
+          <section v-if="importPreview" class="import-preview-card elevated-card">
             <div class="preview-title">
               预览将一次性导入的常用目录（共 {{ importPreview.items.length }} 项{{
                 importPreview.skippedCount ? `，已忽略 ${importPreview.skippedCount} 项无效/重复记录` : ''
@@ -1065,11 +1071,11 @@ async function closeSettingsWindow(): Promise<void> {
         <!-- 2. 通用（应用内更新、启动、工作区排除规则、离线拼写、自定义代码片段与语言能力矩阵） -->
         <template v-else-if="activeTab === 'general'">
           <h2 class="group-heading">应用内更新（GitHub Releases）</h2>
-          <section class="grouped-card glass-surface">
+          <section class="grouped-card elevated-card">
             <div class="pref-row">
               <div class="pref-label">
                 <span>当前版本</span>
-                <span class="sub-badge tabular-nums">
+                <span class="version-inline tabular-nums">
                   v{{ updaterStore.state.currentVersion || settingsStore.env.version }}
                   <template v-if="updaterStore.state.currentArch">
                     · {{ isMac ? 'macOS' : 'Windows' }} {{ updaterStore.state.currentArch }}
@@ -1212,7 +1218,7 @@ async function closeSettingsWindow(): Promise<void> {
           </p>
 
           <h2 class="group-heading">启动与工作区</h2>
-          <section class="grouped-card glass-surface">
+          <section class="grouped-card elevated-card">
             <div class="pref-row">
               <div class="pref-label">启动行为</div>
               <div class="pref-control">
@@ -1251,7 +1257,7 @@ async function closeSettingsWindow(): Promise<void> {
           </section>
 
           <h2 class="group-heading">离线英文拼写检查</h2>
-          <section class="grouped-card glass-surface">
+          <section class="grouped-card elevated-card">
             <div class="pref-row">
               <div class="pref-label">启用拼写检查</div>
               <div class="pref-control">
@@ -1292,7 +1298,7 @@ async function closeSettingsWindow(): Promise<void> {
           </section>
 
           <h2 class="group-heading">自定义代码片段（离线补全）</h2>
-          <section class="grouped-card glass-surface">
+          <section class="grouped-card elevated-card">
             <div class="snippet-form">
               <div class="snippet-row">
                 <input v-model="newSnippetPrefix" type="text" placeholder="触发前缀（如 log）" />
@@ -1326,7 +1332,7 @@ async function closeSettingsWindow(): Promise<void> {
           </section>
 
           <h2 class="group-heading">语言服务支持程度说明</h2>
-          <section class="grouped-card cap-table-wrap glass-surface">
+          <section class="grouped-card cap-table-wrap elevated-card">
             <table class="cap-table">
               <thead>
                 <tr>
@@ -1353,7 +1359,7 @@ async function closeSettingsWindow(): Promise<void> {
         <!-- 3. 外观（浅深色、自然主题色板、自定义主题配色与按语法覆盖项） -->
         <template v-else-if="activeTab === 'appearance'">
           <h2 class="group-heading">浅深色主题</h2>
-          <section class="grouped-card glass-surface">
+          <section class="grouped-card elevated-card">
             <div class="pref-row">
               <div class="pref-label">全局外观</div>
               <div class="pref-control">
@@ -1399,10 +1405,22 @@ async function closeSettingsWindow(): Promise<void> {
               type="button"
               role="radio"
               :aria-checked="currentThemePreset === preset.id"
-              class="preset-card glass-surface"
-              :class="{ active: currentThemePreset === preset.id }"
+              class="preset-card elevated-card"
+              :class="{ active: currentThemePreset === preset.id, inactive: currentThemePreset !== preset.id }"
               @click="selectThemePreset(preset.id)"
             >
+              <!-- 右上角醒目选中对勾角标（仅选中卡弹出） -->
+              <Transition name="check-pop">
+                <span
+                  v-if="currentThemePreset === preset.id"
+                  class="preset-corner-check"
+                  aria-hidden="true"
+                >
+                  <Icon name="check" :size="15" />
+                </span>
+              </Transition>
+
+              <!-- 真实迷你界面缩略图：白日 / 夜晚成对展示（顶栏胶囊 + 侧栏选中竖条 + 画布与卡片层次） -->
               <div class="preset-preview" aria-hidden="true">
                 <div
                   class="preset-half preset-half-light"
@@ -1410,19 +1428,51 @@ async function closeSettingsWindow(): Promise<void> {
                 >
                   <div class="mini-titlebar" :style="{ background: preset.light.titlebar }">
                     <span class="mini-dots">
-                      <i /><i /><i />
+                      <i class="dot-r" /><i class="dot-y" /><i class="dot-g" />
                     </span>
+                    <span
+                      class="mini-capsule"
+                      :style="{
+                        background: preset.light.elevated,
+                        borderColor: 'rgba(15, 23, 42, 0.1)',
+                      }"
+                    />
                     <span class="mini-mode-tag">日</span>
                   </div>
                   <div class="mini-body">
                     <div class="mini-sidebar" :style="{ background: preset.light.sidebar }">
-                      <span class="mini-sb-line active" :style="{ background: preset.light.accent }" />
-                      <span class="mini-sb-line" :style="{ background: preset.light.text }" />
+                      <span
+                        class="mini-sb-row is-selected"
+                        :style="{
+                          background: `${preset.light.accent}1F`,
+                          '--mini-accent': preset.light.accent,
+                        }"
+                      >
+                        <i class="mini-sb-bar" :style="{ background: preset.light.accent }" />
+                        <i class="mini-sb-text" :style="{ background: preset.light.accent }" />
+                      </span>
+                      <span class="mini-sb-row">
+                        <i class="mini-sb-text muted" :style="{ background: preset.light.text }" />
+                      </span>
+                      <span class="mini-sb-row">
+                        <i class="mini-sb-text short" :style="{ background: preset.light.text }" />
+                      </span>
                     </div>
-                    <div class="mini-editor">
-                      <span class="mini-text-line long" :style="{ background: preset.light.text }" />
-                      <span class="mini-text-line mid" :style="{ background: preset.light.text }" />
-                      <span class="mini-accent-chip" :style="{ background: preset.light.accent }" />
+                    <div class="mini-canvas">
+                      <div
+                        class="mini-card"
+                        :style="{
+                          background: preset.light.elevated,
+                          borderColor: 'rgba(15, 23, 42, 0.08)',
+                        }"
+                      >
+                        <span class="mini-card-head">
+                          <i class="mini-text-line heading" :style="{ background: preset.light.text }" />
+                          <i class="mini-accent-dot" :style="{ background: preset.light.accent }" />
+                        </span>
+                        <span class="mini-text-line long" :style="{ background: preset.light.text }" />
+                        <span class="mini-text-line mid" :style="{ background: preset.light.text }" />
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1432,17 +1482,49 @@ async function closeSettingsWindow(): Promise<void> {
                   :style="{ background: preset.dark.canvas, color: preset.dark.text }"
                 >
                   <div class="mini-titlebar" :style="{ background: preset.dark.titlebar }">
+                    <span
+                      class="mini-capsule"
+                      :style="{
+                        background: preset.dark.elevated,
+                        borderColor: 'rgba(255, 255, 255, 0.12)',
+                      }"
+                    />
                     <span class="mini-mode-tag">夜</span>
                   </div>
                   <div class="mini-body">
                     <div class="mini-sidebar" :style="{ background: preset.dark.sidebar }">
-                      <span class="mini-sb-line active" :style="{ background: preset.dark.accent }" />
-                      <span class="mini-sb-line" :style="{ background: preset.dark.text }" />
+                      <span
+                        class="mini-sb-row is-selected"
+                        :style="{
+                          background: `${preset.dark.accent}24`,
+                          '--mini-accent': preset.dark.accent,
+                        }"
+                      >
+                        <i class="mini-sb-bar" :style="{ background: preset.dark.accent }" />
+                        <i class="mini-sb-text" :style="{ background: preset.dark.accent }" />
+                      </span>
+                      <span class="mini-sb-row">
+                        <i class="mini-sb-text muted" :style="{ background: preset.dark.text }" />
+                      </span>
+                      <span class="mini-sb-row">
+                        <i class="mini-sb-text short" :style="{ background: preset.dark.text }" />
+                      </span>
                     </div>
-                    <div class="mini-editor">
-                      <span class="mini-text-line long" :style="{ background: preset.dark.text }" />
-                      <span class="mini-text-line mid" :style="{ background: preset.dark.text }" />
-                      <span class="mini-accent-chip" :style="{ background: preset.dark.accent }" />
+                    <div class="mini-canvas">
+                      <div
+                        class="mini-card"
+                        :style="{
+                          background: preset.dark.elevated,
+                          borderColor: 'rgba(255, 255, 255, 0.09)',
+                        }"
+                      >
+                        <span class="mini-card-head">
+                          <i class="mini-text-line heading" :style="{ background: preset.dark.text }" />
+                          <i class="mini-accent-dot" :style="{ background: preset.dark.accent }" />
+                        </span>
+                        <span class="mini-text-line long" :style="{ background: preset.dark.text }" />
+                        <span class="mini-text-line mid" :style="{ background: preset.dark.text }" />
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1459,13 +1541,6 @@ async function closeSettingsWindow(): Promise<void> {
                   </div>
                   <div class="preset-desc">{{ preset.description }}</div>
                 </div>
-                <span
-                  class="preset-check"
-                  :class="{ visible: currentThemePreset === preset.id }"
-                  aria-hidden="true"
-                >
-                  <Icon v-if="currentThemePreset === preset.id" name="check" :size="12" />
-                </span>
               </div>
             </button>
           </div>
@@ -1474,17 +1549,17 @@ async function closeSettingsWindow(): Promise<void> {
           </p>
 
           <h2 class="group-heading">自定义主题配色</h2>
-          <section class="grouped-card glass-surface">
+          <section class="grouped-card elevated-card">
             <div class="pref-row">
-              <div class="pref-label">系统强调色</div>
+              <div class="pref-label">主题强调色</div>
               <div class="pref-control">
                 <input
                   type="color"
-                  :value="s.customTheme.accent || '#007AFF'"
+                  :value="s.customTheme.accent || (effectiveDark ? activePresetSpec.dark.accent : activePresetSpec.light.accent)"
                   @input="updateCustomColor('accent', ($event.target as HTMLInputElement).value)"
                 />
                 <span class="muted-text">{{
-                  s.customTheme.accent || (currentThemePreset === 'classic' ? '默认系统蓝' : '跟随主题色板')
+                  s.customTheme.accent || (currentThemePreset === 'classic' ? '默认家族蓝' : '跟随主题色板')
                 }}</span>
               </div>
             </div>
@@ -1494,13 +1569,13 @@ async function closeSettingsWindow(): Promise<void> {
                 <input
                   type="color"
                   title="浅色背景"
-                  :value="s.customTheme.lightCanvas || '#FFFFFF'"
+                  :value="s.customTheme.lightCanvas || activePresetSpec.light.canvas"
                   @input="updateCustomColor('lightCanvas', ($event.target as HTMLInputElement).value)"
                 />
                 <input
                   type="color"
                   title="浅色文字"
-                  :value="s.customTheme.lightText || '#1D1D1F'"
+                  :value="s.customTheme.lightText || activePresetSpec.light.text"
                   @input="updateCustomColor('lightText', ($event.target as HTMLInputElement).value)"
                 />
               </div>
@@ -1511,13 +1586,13 @@ async function closeSettingsWindow(): Promise<void> {
                 <input
                   type="color"
                   title="深色背景"
-                  :value="s.customTheme.darkCanvas || '#1C1D20'"
+                  :value="s.customTheme.darkCanvas || activePresetSpec.dark.canvas"
                   @input="updateCustomColor('darkCanvas', ($event.target as HTMLInputElement).value)"
                 />
                 <input
                   type="color"
                   title="深色文字"
-                  :value="s.customTheme.darkText || '#E7EAF0'"
+                  :value="s.customTheme.darkText || activePresetSpec.dark.text"
                   @input="updateCustomColor('darkText', ($event.target as HTMLInputElement).value)"
                 />
                 <button class="btn-quiet" @click="resetCustomTheme">恢复默认配色</button>
@@ -1526,7 +1601,7 @@ async function closeSettingsWindow(): Promise<void> {
           </section>
 
           <h2 class="group-heading">排版与编辑器</h2>
-          <section class="grouped-card glass-surface">
+          <section class="grouped-card elevated-card">
             <div class="pref-row">
               <div class="pref-label">纯文本字号</div>
               <div class="pref-control">
@@ -1638,7 +1713,7 @@ async function closeSettingsWindow(): Promise<void> {
 
           <template v-if="languageOverrideEntries.length">
             <h2 class="group-heading">已记住的语法级覆盖项</h2>
-            <section class="grouped-card glass-surface">
+            <section class="grouped-card elevated-card">
               <div v-for="[langId, ov] in languageOverrideEntries" :key="langId" class="pref-row">
                 <div class="pref-label">
                   <span>{{ getLanguageLabel(langId) }}</span>
@@ -1674,11 +1749,11 @@ async function closeSettingsWindow(): Promise<void> {
               全部恢复默认
             </button>
           </div>
-          <section class="grouped-card glass-surface" style="margin-top: 8px">
+          <section class="grouped-card elevated-card" style="margin-top: 8px">
             <div v-for="item in filteredShortcuts" :key="item.id" class="pref-row">
               <div class="pref-label">
                 <span>{{ item.label }}</span>
-                <span v-if="item.customized" class="sub-badge">已自定义</span>
+                <span v-if="item.customized" class="custom-key-note">已自定义</span>
               </div>
               <div class="pref-control">
                 <kbd v-if="recordingCommandId !== item.id" class="kbd-chip tabular-nums">{{ item.keys }}</kbd>
@@ -1710,22 +1785,25 @@ async function closeSettingsWindow(): Promise<void> {
   display: flex;
   width: 100%;
   height: 100%;
-  background: var(--workspace-backdrop, var(--bg-settings-pane));
+  background-color: var(--bg-settings-pane, var(--bg-canvas));
+  background-image: var(--workspace-backdrop);
 }
 
 .settings-sidebar {
   width: 218px;
   flex-shrink: 0;
-  background-color: var(--glass-bg-sidebar, var(--bg-settings-sidebar));
   border-top: none;
   border-bottom: none;
   border-left: none;
-  border-right: 1px solid var(--glass-border, var(--border-hairline));
+  border-right: var(--glass-sidebar-border-width, 1px) solid var(--glass-sidebar-border, var(--border-hairline));
   border-radius: 0;
-  box-shadow: inset -1px 0 0 var(--glass-highlight);
+  box-shadow:
+    inset -1px 0 0 var(--glass-sidebar-rim, var(--glass-sidebar-highlight)),
+    inset 0 1px 0 var(--glass-sidebar-highlight);
   display: flex;
   flex-direction: column;
   padding: 0 12px 16px;
+  z-index: 15;
 }
 
 .sidebar-top-space {
@@ -1741,7 +1819,7 @@ async function closeSettingsWindow(): Promise<void> {
   width: 100%;
   height: 28px;
   border-radius: var(--radius-item, 8px);
-  font-size: 12px;
+  font-size: var(--font-size-body, 13px);
 }
 
 .settings-nav {
@@ -1751,17 +1829,32 @@ async function closeSettingsWindow(): Promise<void> {
 }
 
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 9px;
   width: 100%;
-  padding: 8px 11px;
+  padding: 8px 11px 8px 13px;
   border-radius: var(--radius-item, 8px);
-  font-size: 13px;
+  font-size: var(--font-size-body, 13px);
   font-weight: 500;
   color: var(--text-primary);
   text-align: left;
-  transition: background-color 120ms ease, color 120ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms var(--ease-apple-out);
+}
+
+.nav-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: var(--selection-indicator-width, 3px);
+  border-radius: var(--selection-indicator-radius, 2px);
+  background: var(--selection-indicator, var(--accent));
+  opacity: 0;
+  transform: scaleY(0.4);
+  transition: opacity 140ms var(--ease-apple-out), transform 180ms var(--ease-apple-out);
 }
 
 .nav-item:hover {
@@ -1772,40 +1865,59 @@ async function closeSettingsWindow(): Promise<void> {
   transform: scale(0.98);
 }
 
+/* 统一侧栏选中态：强调色 12% 底 + 强调色文字 + 左侧 3px 竖条 */
 .nav-item.active {
-  background: var(--accent);
-  color: var(--text-on-accent);
+  background: var(--selection-bg, var(--accent-soft));
+  color: var(--selection-fg, var(--accent));
+  font-weight: 600;
+}
+
+.nav-item.active::before {
+  opacity: 1;
+  transform: scaleY(1);
 }
 
 .settings-main {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
+/* 顶栏覆盖于滚动区之上，卡片滚动穿过顶栏下方提供真实液态玻璃「可透之物」 */
 .settings-header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   height: var(--titlebar-height);
   padding: 0 24px;
+  background-color: var(--bg-titlebar-glass, var(--bg-titlebar));
+  backdrop-filter: var(--glass-capsule-filter);
+  -webkit-backdrop-filter: var(--glass-capsule-filter);
   border-bottom: 1px solid var(--border-hairline);
-  flex-shrink: 0;
+  z-index: 20;
 }
 
 .settings-title {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--font-size-title, 15px);
   font-weight: 600;
   color: var(--text-primary);
 }
 
 .settings-banner {
-  margin: 10px 24px 0;
+  position: relative;
+  z-index: 15;
+  margin: calc(var(--titlebar-height) + 10px) 24px -10px;
   padding: 7px 12px;
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: var(--radius-item, 8px);
+  font-size: var(--font-size-caption, 11px);
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -1818,12 +1930,12 @@ async function closeSettingsWindow(): Promise<void> {
 .settings-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 18px 24px 28px;
+  padding: calc(var(--titlebar-height) + 18px) 24px 28px;
 }
 
 .group-heading {
   margin: 0 0 8px 4px;
-  font-size: 13px;
+  font-size: var(--font-size-body, 13px);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -1851,39 +1963,79 @@ async function closeSettingsWindow(): Promise<void> {
 }
 
 .preset-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 9px;
   padding: 8px;
+  border: 2px solid transparent;
+  box-shadow: inset 0 0 0 1px var(--border-hairline);
   border-radius: var(--radius-panel, 12px);
   text-align: left;
   transition:
-    border-color 140ms ease,
-    box-shadow 160ms ease,
-    transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+    border-color 160ms var(--ease-apple-out),
+    box-shadow 180ms var(--ease-apple-out),
+    opacity 180ms var(--ease-apple-out),
+    filter 180ms var(--ease-apple-out),
+    transform 140ms var(--ease-apple-out);
 }
 
-.preset-card:hover {
-  border-color: var(--border-control);
+/* 未选中卡适度降对比度与饱和度，使当前生效色板一眼可辨，hover 柔和回升 */
+.preset-card.inactive {
+  opacity: 0.72;
+  filter: saturate(0.76);
+}
+
+.preset-card.inactive:hover,
+.preset-card.inactive:focus-visible {
+  opacity: 0.94;
+  filter: saturate(0.96);
+  box-shadow: inset 0 0 0 1px var(--border-control);
 }
 
 .preset-card:active {
   transform: scale(0.985);
 }
 
+/* 选中卡：2px 强调色描边 + 轻柔光晕 + 右上角醒目放大对勾角标 */
 .preset-card.active {
+  opacity: 1;
+  filter: none;
   border-color: var(--accent);
   box-shadow:
     inset 0 1px 0 var(--glass-highlight),
     0 0 0 2px var(--accent-soft),
-    var(--glass-shadow);
+    0 8px 22px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.preset-card.active .preset-name {
+  color: var(--accent);
+}
+
+.preset-corner-check {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill, 999px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent);
+  color: var(--text-on-accent);
+  box-shadow:
+    0 0 0 2px var(--bg-elevated),
+    0 3px 10px color-mix(in srgb, var(--accent) 38%, rgba(0, 0, 0, 0.25));
+  pointer-events: none;
 }
 
 .preset-preview {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  height: 74px;
-  border-radius: 7px;
+  height: 92px;
+  border-radius: var(--radius-item, 8px);
   overflow: hidden;
   border: 1px solid var(--border-hairline);
 }
@@ -1899,17 +2051,18 @@ async function closeSettingsWindow(): Promise<void> {
 }
 
 .mini-titlebar {
-  height: 16px;
-  padding: 0 6px;
+  height: 18px;
+  padding: 0 5px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid rgba(128, 138, 152, 0.16);
+  gap: 4px;
+  border-bottom: 1px solid rgba(128, 138, 152, 0.14);
 }
 
 .mini-dots {
   display: inline-flex;
-  gap: 3px;
+  gap: 2.5px;
+  flex-shrink: 0;
 }
 
 .mini-dots i {
@@ -1917,73 +2070,148 @@ async function closeSettingsWindow(): Promise<void> {
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: currentColor;
-  opacity: 0.28;
+}
+
+.mini-dots .dot-r {
+  background: #ff5f56;
+  opacity: 0.78;
+}
+
+.mini-dots .dot-y {
+  background: #ffbd2e;
+  opacity: 0.78;
+}
+
+.mini-dots .dot-g {
+  background: #27c93f;
+  opacity: 0.78;
+}
+
+.mini-capsule {
+  height: 9px;
+  width: 34px;
+  margin: 0 auto;
+  border-radius: var(--radius-pill, 999px);
+  border: 1px solid transparent;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
 .mini-mode-tag {
   font-size: 9px;
   font-weight: 600;
   opacity: 0.56;
-  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .mini-body {
   flex: 1;
   display: flex;
+  gap: 4px;
+  padding: 4px;
   min-height: 0;
 }
 
 .mini-sidebar {
-  width: 28%;
-  padding: 6px 4px;
+  width: 33%;
+  padding: 4px 3px;
+  border-radius: 5px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  border-right: 1px solid rgba(128, 138, 152, 0.14);
+  gap: 3px;
+  border: 1px solid rgba(128, 138, 152, 0.14);
 }
 
-.mini-sb-line {
+.mini-sb-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 9px;
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
+.mini-sb-bar {
   display: block;
-  height: 4px;
-  border-radius: 2px;
-  opacity: 0.24;
+  width: 2px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
 }
 
-.mini-sb-line.active {
-  width: 85%;
+.mini-sb-text {
+  display: block;
+  height: 3px;
+  width: 72%;
+  border-radius: 2px;
   opacity: 0.85;
 }
 
-.mini-editor {
+.mini-sb-text.muted {
+  width: 68%;
+  opacity: 0.24;
+}
+
+.mini-sb-text.short {
+  width: 48%;
+  opacity: 0.18;
+}
+
+.mini-canvas {
   flex: 1;
-  padding: 7px 7px 6px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  padding: 1px;
+}
+
+.mini-card {
+  flex: 1;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.mini-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 1px;
 }
 
 .mini-text-line {
   display: block;
-  height: 4px;
+  height: 3.5px;
   border-radius: 2px;
-  opacity: 0.42;
+  opacity: 0.36;
+}
+
+.mini-text-line.heading {
+  width: 48%;
+  height: 4px;
+  opacity: 0.68;
 }
 
 .mini-text-line.long {
-  width: 86%;
+  width: 88%;
 }
 
 .mini-text-line.mid {
-  width: 58%;
-  opacity: 0.24;
+  width: 62%;
+  opacity: 0.22;
 }
 
-.mini-accent-chip {
-  margin-top: auto;
-  width: 20px;
-  height: 5px;
-  border-radius: 999px;
+.mini-accent-dot {
+  display: block;
+  width: 12px;
+  height: 4px;
+  border-radius: var(--radius-pill, 999px);
+  flex-shrink: 0;
 }
 
 .preset-meta {
@@ -2008,7 +2236,7 @@ async function closeSettingsWindow(): Promise<void> {
 }
 
 .preset-name {
-  font-size: 12.5px;
+  font-size: var(--font-size-body, 13px);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -2028,30 +2256,27 @@ async function closeSettingsWindow(): Promise<void> {
 }
 
 .preset-desc {
-  font-size: 11px;
+  font-size: var(--font-size-caption, 11px);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.preset-check {
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  color: var(--text-on-accent);
-  background: transparent;
-  border: 1px solid var(--border-control);
-  transition: background-color 140ms ease, border-color 140ms ease;
+.check-pop-enter-active {
+  transition:
+    opacity 160ms var(--ease-apple-out),
+    transform 280ms cubic-bezier(0.22, 1.48, 0.36, 1);
 }
 
-.preset-check.visible {
-  background: var(--accent);
-  border-color: var(--accent);
+.check-pop-leave-active {
+  transition: opacity 100ms ease-in, transform 120ms ease-in;
+}
+
+.check-pop-enter-from,
+.check-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.45);
 }
 
 @media (max-width: 560px) {
@@ -2062,13 +2287,23 @@ async function closeSettingsWindow(): Promise<void> {
 
 @media (prefers-reduced-motion: reduce) {
   .nav-item,
+  .nav-item::before,
   .preset-card,
-  .preset-check {
+  .check-pop-enter-active,
+  .check-pop-leave-active {
     transition: none;
   }
   .nav-item:active,
   .preset-card:active {
     transform: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .settings-header {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background-color: var(--bg-titlebar);
   }
 }
 
@@ -2168,29 +2403,27 @@ async function closeSettingsWindow(): Promise<void> {
   color: var(--warning);
 }
 
-.sub-badge {
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.companion-pill {
-  font-size: 11px;
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-
-.companion-pill.installed {
-  background: rgba(47, 158, 68, 0.14);
-  color: #2f9e44;
-}
-
-.companion-pill.missing {
-  background: var(--bg-badge);
+.status-inline-note {
+  font-size: var(--font-size-caption, 11px);
   color: var(--text-muted);
+}
+
+.status-inline-note.is-ok {
+  color: var(--success);
+  font-weight: 500;
+}
+
+.count-inline,
+.version-inline {
+  font-size: var(--font-size-caption, 11px);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.custom-key-note {
+  font-size: var(--font-size-caption, 11px);
+  color: var(--accent);
+  font-weight: 500;
 }
 
 .muted-text {
@@ -2349,7 +2582,7 @@ async function closeSettingsWindow(): Promise<void> {
 }
 
 .nav-item.active .nav-update-dot {
-  background: #ffffff;
+  background: var(--accent);
 }
 
 .update-status-row {
@@ -2367,12 +2600,12 @@ async function closeSettingsWindow(): Promise<void> {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--font-size-body, 13px);
   color: var(--text-primary);
 }
 
 .update-line.ok {
-  color: #2f9e44;
+  color: var(--success);
 }
 
 .update-line.err {

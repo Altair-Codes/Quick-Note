@@ -12,11 +12,12 @@ use frostnote_core::{
 };
 use frostnote_fs::{
     check_external_change, create_exclusive_auto_named, create_exclusive_explicit,
-    inspect_file_size, read_file_document, read_large_file_chunk, save_document_bytes,
-    save_to_explicit_target, search_large_file_stream, ConflictMigrationAction, DraftRecord,
-    DraftSummary, ExplicitConflictResolution, ExternalChangeState, FileIdentity, FsError,
-    LargeFileChunk, LargeFileInspection, LargeFileMatch, LoadedDocument, MigrationReport,
-    SaveOutcome, SessionSnapshot,
+    inspect_file_size, read_document_relative_image, read_file_document, read_large_file_chunk,
+    save_document_bytes, save_pasted_image_asset, save_to_explicit_target,
+    search_large_file_stream, ConflictMigrationAction, DraftRecord, DraftSummary,
+    ExplicitConflictResolution, ExternalChangeState, FileIdentity, FsError, LargeFileChunk,
+    LargeFileInspection, LargeFileMatch, LoadedDocument, LoadedImageAsset, MigrationReport,
+    SaveOutcome, SavedImageAsset, SessionSnapshot,
 };
 use frostnote_workspace::{
     apply_replace_in_roots, create_directory_in_tree, detect_git_branch, extract_symbols_from_text,
@@ -1033,6 +1034,28 @@ pub fn request_update_relaunch(app: AppHandle) -> Result<(), IpcError> {
 pub fn apply_prepared_update_and_relaunch(app: AppHandle) -> Result<(), IpcError> {
     updater::apply_prepared_update_and_relaunch(&app)
         .map_err(|msg| IpcError::simple("update_apply_failed", msg))
+}
+
+#[tauri::command]
+pub fn save_pasted_image(
+    document_path: String,
+    bytes: Vec<u8>,
+    filename_prefix: Option<String>,
+) -> Result<SavedImageAsset, IpcError> {
+    save_pasted_image_asset(
+        Path::new(&document_path),
+        &bytes,
+        filename_prefix.as_deref(),
+    )
+    .map_err(Into::into)
+}
+
+#[tauri::command]
+pub fn read_markdown_relative_image(
+    document_path: String,
+    relative_src: String,
+) -> Result<LoadedImageAsset, IpcError> {
+    read_document_relative_image(Path::new(&document_path), &relative_src).map_err(Into::into)
 }
 
 #[tauri::command]

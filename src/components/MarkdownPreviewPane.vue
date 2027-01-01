@@ -3,7 +3,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import Icon from './Icon.vue'
 import SpringSegmentedControl, { type SegmentedOption } from './SpringSegmentedControl.vue'
-import { renderMarkdownToSafeHtml } from '../editor/markdown'
+import {
+  extractMarkdownRelativeImagePaths,
+  renderMarkdownToSafeHtml,
+} from '../editor/markdown'
+import { ipc } from '../ipc/bridge'
 import {
   buildAnchorPoints,
   clampNumber,
@@ -17,6 +21,7 @@ import {
 
 const props = defineProps<{
   docId: string
+  boundPath?: string | null
   content: string
   title: string
   mode: 'split' | 'preview'
@@ -35,8 +40,89 @@ const modeOptions: SegmentedOption[] = [
   { value: 'preview', label: '仅预览' },
 ]
 
+const localImageUrls = ref<Record<string, string>>({})
+const loadedCache = new Map<string, string>()
+let imageLoadSeq = 0
+
+function clearAllBlobUrls(): void {
+  for (const url of loadedCache.values()) {
+    URL.revokeObjectURL(url)
+  }
+  loadedCache.clear()
+  localImageUrls.value = {}
+}
+
+async function syncLocalMarkdownImages(): Promise<void> {
+  const seq = ++imageLoadSeq
+  const boundPath = props.boundPath?.trim()
+  const relPaths = extractMarkdownRelativeImagePaths(props.content)
+
+  if (!boundPath || relPaths.length === 0) {
+    if (loadedCache.size > 0) {
+      clearAllBlobUrls()
+    }
+    return
+  }
+
+  const wantedKeys = new Set<string>()
+  for (const rel of relPaths) {
+    wantedKeys.add(`${boundPath}\0${rel}`)
+  }
+
+  // 释放已不再被引用的旧 Blob URL，防止内存泄漏
+  for (const [cacheKey, url] of Array.from(loadedCache.entries())) {
+    if (!wantedKeys.has(cacheKey)) {
+      URL.revokeObjectURL(url)
+      loadedCache.delete(cacheKey)
+    }
+  }
+
+  const nextMap: Record<string, string> = {}
+  const toFetch: string[] = []
+  for (const rel of relPaths) {
+    const cacheKey = `${boundPath}\0${rel}`
+    const cached = loadedCache.get(cacheKey)
+    if (cached) {
+      nextMap[rel] = cached
+    } else {
+      toFetch.push(rel)
+    }
+  }
+
+  if (toFetch.length === 0) {
+    localImageUrls.value = nextMap
+    return
+  }
+
+  await Promise.all(
+    toFetch.map(async (rel) => {
+      try {
+        const asset = await ipc.readMarkdownRelativeImage(boundPath, rel)
+        if (seq !== imageLoadSeq) return
+        const bytes = new Uint8Array(asset.bytes)
+        const blob = new Blob([bytes], { type: asset.mimeType })
+        const url = URL.createObjectURL(blob)
+        const cacheKey = `${boundPath}\0${rel}`
+        const prev = loadedCache.get(cacheKey)
+        if (prev) URL.revokeObjectURL(prev)
+        loadedCache.set(cacheKey, url)
+        nextMap[rel] = url
+      } catch {
+        // 不存在、超出文档目录或非合法图片时保持安全占位胶囊
+      }
+    }),
+  )
+
+  if (seq !== imageLoadSeq) return
+  localImageUrls.value = nextMap
+  invalidateAnchorCache()
+}
+
 const renderedHtml = computed(() =>
-  renderMarkdownToSafeHtml(props.content, { includeSourceLines: true }),
+  renderMarkdownToSafeHtml(props.content, {
+    includeSourceLines: true,
+    resolvedLocalImages: localImageUrls.value,
+  }),
 )
 const totalLines = computed(() => {
   if (!props.content) return 1
@@ -131,6 +217,14 @@ function syncToSnapshot(snapshot: MarkdownScrollSnapshot): void {
     scrollEl.scrollTop = targetTop
   }
 }
+
+watch(
+  [() => props.boundPath, () => props.content],
+  () => {
+    void syncLocalMarkdownImages()
+  },
+  { immediate: true },
+)
 
 watch(
   [renderedHtml, () => props.docId, () => props.mode],
@@ -237,6 +331,7 @@ onBeforeUnmount(() => {
     clearTimeout(timer)
   }
   resetTimers.clear()
+  clearAllBlobUrls()
 })
 
 defineExpose({
@@ -310,17 +405,21 @@ defineExpose({
 }
 
 .md-preview-toolbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   height: 38px;
   padding: 0 10px 0 14px;
-  flex-shrink: 0;
-  background-color: var(--glass-bg);
-  background-image: var(--glass-sheen);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  background-color: var(--glass-capsule-bg);
+  background-image: var(--glass-capsule-sheen);
+  backdrop-filter: var(--glass-capsule-filter);
+  -webkit-backdrop-filter: var(--glass-capsule-filter);
   border-bottom: 1px solid var(--border-hairline);
 }
 
@@ -337,17 +436,15 @@ defineExpose({
 }
 
 .md-preview-badge {
-  font-size: 11px;
+  font-size: var(--font-size-caption, 11px);
   font-weight: 600;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
   flex-shrink: 0;
 }
 
 .md-preview-title {
-  font-size: 12px;
+  font-size: var(--font-size-caption, 11px);
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -370,6 +467,7 @@ defineExpose({
   flex: 1;
   min-height: 0;
   overflow: auto;
+  padding-top: 38px;
   user-select: text;
   -webkit-user-select: text;
   outline: none;
@@ -481,6 +579,29 @@ defineExpose({
 .md-preview-body :deep(.md-blocked-link) {
   color: var(--text-muted);
   text-decoration: line-through;
+}
+
+.md-preview-body :deep(.md-image-figure) {
+  margin: 0.9em 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.md-preview-body :deep(.md-local-image) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-item, 8px);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+}
+
+.md-preview-body :deep(.md-image-caption) {
+  font-size: var(--font-size-caption, 11px);
+  color: var(--text-muted);
 }
 
 .md-preview-body :deep(.md-image-placeholder) {
@@ -656,5 +777,14 @@ defineExpose({
 
 .md-preview-body :deep(tbody tr:nth-child(even)) {
   background: rgba(128, 138, 152, 0.04);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .md-preview-toolbar {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background-image: none;
+    background-color: var(--glass-capsule-solid, var(--bg-elevated));
+  }
 }
 </style>

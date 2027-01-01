@@ -14,7 +14,8 @@ body,
   height: 100%;
   overflow: hidden;
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
   color: var(--text-primary);
   background: var(--bg-canvas);
   -webkit-font-smoothing: antialiased;
@@ -50,7 +51,7 @@ select {
   border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   padding: 4px 9px;
-  font-size: 12.5px;
+  font-size: var(--font-size-body);
   color: var(--text-primary);
   outline: none;
   transition:
@@ -70,64 +71,80 @@ select:focus {
   font-variant-numeric: tabular-nums;
 }
 
-/* 原生风格细滚动条 */
+/* 原生风格细滚动条（统一消费单源 Token） */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: var(--scrollbar-track, transparent);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(128, 138, 152, 0.28);
+  background: var(--scrollbar-thumb);
   border-radius: 4px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 138, 152, 0.46);
+  background: var(--scrollbar-thumb-hover);
   background-clip: content-box;
 }
 
 /* ==========================================================================
-   macOS 26 液态玻璃共享材质类
+   三档液态玻璃共享材质类（严格递增：capsule 18px -> sidebar 26px -> popover 34px）
    ========================================================================== */
-.glass-surface {
-  background-color: var(--glass-bg);
-  background-image: var(--glass-sheen);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  border: 1px solid var(--glass-border);
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    var(--glass-shadow);
-}
 
+/* 档位 1：胶囊级（最透 · blur 18px）— 顶栏操作胶囊、标题胶囊、分段外框 */
 .glass-capsule {
-  background-color: var(--glass-bg-capsule);
-  background-image: var(--glass-sheen);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  border: 1px solid var(--glass-border);
+  background-color: var(--glass-capsule-bg);
+  background-image: var(--glass-capsule-sheen);
+  backdrop-filter: var(--glass-capsule-filter);
+  -webkit-backdrop-filter: var(--glass-capsule-filter);
+  border: var(--glass-capsule-border-width, 1px) solid var(--glass-capsule-border);
   border-radius: var(--radius-pill);
   box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
+    inset 0 0 0 var(--glass-capsule-border-width, 1px) var(--glass-capsule-rim),
+    inset 0 1px 0 var(--glass-capsule-highlight),
     var(--glass-capsule-shadow);
 }
 
+/* 档位 2：侧栏级（次之 · blur 26px）— 悬浮毛玻璃侧栏与工作台大面板 */
+.glass-sidebar,
+.glass-surface {
+  background-color: var(--glass-sidebar-bg);
+  background-image: var(--glass-sidebar-sheen);
+  backdrop-filter: var(--glass-sidebar-filter);
+  -webkit-backdrop-filter: var(--glass-sidebar-filter);
+  border: var(--glass-sidebar-border-width, 1px) solid var(--glass-sidebar-border);
+  box-shadow:
+    inset 0 0 0 var(--glass-sidebar-border-width, 1px) var(--glass-sidebar-rim),
+    inset 0 1px 0 var(--glass-sidebar-highlight),
+    var(--glass-sidebar-shadow);
+}
+
+/* 档位 3：浮层级（最实 · blur 34px）— 下拉菜单、Popover、命令面板与模态 Sheet */
 .glass-popover {
-  background-color: var(--glass-bg-elevated);
-  background-image: var(--glass-sheen);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  border: 1px solid var(--glass-border);
+  background-color: var(--glass-popover-bg);
+  background-image: var(--glass-popover-sheen);
+  backdrop-filter: var(--glass-popover-filter);
+  -webkit-backdrop-filter: var(--glass-popover-filter);
+  border: var(--glass-popover-border-width, 1px) solid var(--glass-popover-border);
   border-radius: var(--radius-panel);
   box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    var(--glass-shadow);
+    inset 0 0 0 var(--glass-popover-border-width, 1px) var(--glass-popover-rim),
+    inset 0 1px 0 var(--glass-popover-highlight),
+    var(--glass-popover-shadow);
+}
+
+/* 内容抬升卡片：与画布清晰拉开层次（白日 #FFFFFF / 夜晚两档抬升 #252932） */
+.elevated-card {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.045);
 }
 
 /* ==========================================================================
@@ -172,7 +189,8 @@ select:focus {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-control);
   background: var(--bg-control);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
+  font-weight: 500;
   color: var(--text-primary);
   transition:
     background-color 120ms ease,
@@ -194,7 +212,7 @@ select:focus {
   border-radius: var(--radius-sm);
   background: var(--accent);
   color: var(--text-on-accent);
-  font-size: 12.5px;
+  font-size: var(--font-size-body);
   font-weight: 500;
   transition:
     background-color 120ms ease,
@@ -214,7 +232,7 @@ select:focus {
   border-radius: var(--radius-sm);
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 12.5px;
+  font-size: var(--font-size-body);
   font-weight: 500;
   transition:
     filter 120ms ease,
@@ -401,21 +419,21 @@ select:focus {
     border-color 180ms ease;
 }
 
-/* Monaco 行级增量 Diff 槽标与书签槽标 */
+/* Monaco 行级增量 Diff 槽标与书签槽标（统一消费派生语义色 Token） */
 .frostnote-diff-added {
-  border-left: 3px solid #2f9e44;
+  border-left: 3px solid var(--success);
   margin-left: 4px;
   cursor: pointer;
 }
 
 .frostnote-diff-modified {
-  border-left: 3px solid #007aff;
+  border-left: 3px solid var(--accent);
   margin-left: 4px;
   cursor: pointer;
 }
 
 .frostnote-diff-deleted {
-  border-left: 3px solid #d93025;
+  border-left: 3px solid var(--danger);
   margin-left: 4px;
   cursor: pointer;
 }
@@ -436,7 +454,7 @@ select:focus {
 }
 
 /* ==========================================================================
-   无障碍降级：尊重系统减少动态效果偏好
+   无障碍降级 1：尊重系统减少动态效果偏好
    ========================================================================== */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -451,6 +469,43 @@ select:focus {
   ::view-transition-old(root),
   ::view-transition-new(root) {
     animation: none !important;
+  }
+}
+
+/* ==========================================================================
+   无障碍降级 2：尊重系统「降低透明度」偏好（实色高对比降级）
+   ========================================================================== */
+@media (prefers-reduced-transparency: reduce) {
+  .glass-capsule,
+  .glass-sidebar,
+  .glass-surface,
+  .glass-popover {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background-image: none !important;
+  }
+
+  .glass-capsule {
+    background-color: var(--glass-capsule-solid, var(--bg-elevated)) !important;
+    border-color: var(--border-control) !important;
+    box-shadow: var(--glass-capsule-shadow) !important;
+  }
+
+  .glass-sidebar,
+  .glass-surface {
+    background-color: var(--glass-sidebar-solid, var(--bg-sidebar)) !important;
+    border-color: var(--border-control) !important;
+    box-shadow: var(--glass-sidebar-shadow) !important;
+  }
+
+  .glass-popover {
+    background-color: var(--glass-popover-solid, var(--bg-elevated)) !important;
+    border-color: var(--border-control) !important;
+    box-shadow: var(--shadow-popover) !important;
+  }
+
+  .elevated-card {
+    border-color: var(--border-control);
   }
 }
 

@@ -18,6 +18,10 @@ function withAlpha(hex: string, alphaHex: string): string {
   return `${hex}${alphaHex}`
 }
 
+function stripHash(hex: string): string {
+  return hex.replace('#', '')
+}
+
 function buildLightThemeDefinition(
   preset: ThemePresetSpec,
   customTheme?: CustomThemeColors,
@@ -26,44 +30,51 @@ function buildLightThemeDefinition(
   const canvas = validHex(customTheme?.lightCanvas) ?? pal.canvas
   const text = validHex(customTheme?.lightText) ?? pal.text
   const accent = validHex(customTheme?.accent) ?? pal.accent
-  const textToken = text.replace('#', '')
+  const textToken = stripHash(text)
+  const infoToken = stripHash(pal.semantic.info.fg)
+  const successToken = stripHash(pal.semantic.success.fg)
+  const warningToken = stripHash(pal.semantic.warning.fg)
+  const dangerToken = stripHash(pal.semantic.danger.fg)
 
   return {
     base: 'vs',
     inherit: true,
     rules: [
-      { token: 'comment', foreground: pal.muted.replace('#', ''), fontStyle: 'italic' },
-      { token: 'keyword', foreground: '9A42B8' },
-      { token: 'type', foreground: '0969DA' },
+      { token: 'comment', foreground: stripHash(pal.muted), fontStyle: 'italic' },
+      { token: 'keyword', foreground: '8B3DA8' },
+      { token: 'type', foreground: infoToken },
       { token: 'identifier', foreground: textToken },
-      { token: 'string', foreground: 'B35900' },
-      { token: 'number', foreground: '0550AE' },
+      { token: 'string', foreground: warningToken },
+      { token: 'number', foreground: successToken },
+      { token: 'invalid', foreground: dangerToken },
     ],
     colors: {
       'editor.background': canvas,
       'editor.foreground': text,
       'editorCursor.foreground': accent,
-      'editor.selectionBackground': withAlpha(accent, '30'),
-      'editor.inactiveSelectionBackground': withAlpha(accent, '1A'),
+      'editor.selectionBackground': withAlpha(accent, '2E'),
+      'editor.inactiveSelectionBackground': withAlpha(accent, '18'),
       'editor.lineHighlightBackground': '#00000006',
       'editor.lineHighlightBorder': '#00000000',
       'editorLineNumber.foreground': pal.muted,
       'editorLineNumber.activeForeground': pal.textSecondary,
       'editorIndentGuide.background1': '#00000012',
       'editorIndentGuide.activeBackground1': '#00000028',
-      'editorWidget.background': pal.surface,
-      'editorWidget.border': '#0000001A',
-      'editorSuggestWidget.background': pal.surface,
-      'editorSuggestWidget.border': '#0000001A',
-      'editorSuggestWidget.selectedBackground': withAlpha(accent, '24'),
-      'editorHoverWidget.background': pal.surface,
-      'editorHoverWidget.border': '#0000001A',
-      'input.background': canvas,
+      'editorWidget.background': pal.elevated,
+      'editorWidget.border': '#0F172A1F',
+      'editorSuggestWidget.background': pal.elevated,
+      'editorSuggestWidget.border': '#0F172A1F',
+      'editorSuggestWidget.selectedBackground': withAlpha(accent, '22'),
+      'editorHoverWidget.background': pal.elevated,
+      'editorHoverWidget.border': '#0F172A1F',
+      'editorGutter.background': canvas,
+      'editorOverviewRuler.border': '#0F172A12',
+      'input.background': pal.control,
       'input.foreground': text,
       focusBorder: accent,
-      'scrollbarSlider.background': '#00000018',
-      'scrollbarSlider.hoverBackground': '#0000002B',
-      'scrollbarSlider.activeBackground': '#0000003D',
+      'scrollbarSlider.background': '#0F172A24',
+      'scrollbarSlider.hoverBackground': '#0F172A3D',
+      'scrollbarSlider.activeBackground': '#0F172A4D',
     },
   }
 }
@@ -76,49 +87,56 @@ function buildDarkThemeDefinition(
   const canvas = validHex(customTheme?.darkCanvas) ?? pal.canvas
   const text = validHex(customTheme?.darkText) ?? pal.text
   const accent = validHex(customTheme?.accent) ?? pal.accent
+  const infoToken = stripHash(pal.semantic.info.fg)
+  const successToken = stripHash(pal.semantic.success.fg)
+  const warningToken = stripHash(pal.semantic.warning.fg)
+  const dangerToken = stripHash(pal.semantic.danger.fg)
 
   return {
     base: 'vs-dark',
     inherit: true,
     rules: [
-      { token: 'comment', foreground: pal.muted.replace('#', ''), fontStyle: 'italic' },
+      { token: 'comment', foreground: stripHash(pal.muted), fontStyle: 'italic' },
       { token: 'keyword', foreground: 'C99AF7' },
       { token: 'keyword.control', foreground: 'C99AF7' },
       { token: 'storage', foreground: 'C99AF7' },
-      { token: 'type', foreground: '7EE0A6' },
-      { token: 'type.identifier', foreground: '7EE0A6' },
-      { token: 'function', foreground: 'F2C57E' },
-      { token: 'identifier', foreground: '7AC7F5' },
-      { token: 'variable', foreground: '7AC7F5' },
+      { token: 'type', foreground: successToken },
+      { token: 'type.identifier', foreground: successToken },
+      { token: 'function', foreground: warningToken },
+      { token: 'identifier', foreground: infoToken },
+      { token: 'variable', foreground: infoToken },
       { token: 'string', foreground: 'F2A97E' },
-      { token: 'number', foreground: 'E2B86B' },
-      { token: 'delimiter', foreground: 'C8CDD6' },
+      { token: 'number', foreground: warningToken },
+      { token: 'delimiter', foreground: stripHash(pal.textSecondary) },
+      { token: 'invalid', foreground: dangerToken },
     ],
     colors: {
       'editor.background': canvas,
       'editor.foreground': text,
       'editorCursor.foreground': accent,
-      'editor.selectionBackground': withAlpha(accent, '42'),
-      'editor.inactiveSelectionBackground': withAlpha(accent, '24'),
+      'editor.selectionBackground': withAlpha(accent, '3B'),
+      'editor.inactiveSelectionBackground': withAlpha(accent, '20'),
       'editor.lineHighlightBackground': '#FFFFFF08',
       'editor.lineHighlightBorder': '#00000000',
       'editorLineNumber.foreground': pal.muted,
       'editorLineNumber.activeForeground': pal.textSecondary,
       'editorIndentGuide.background1': '#FFFFFF14',
       'editorIndentGuide.activeBackground1': '#FFFFFF2A',
-      'editorWidget.background': pal.surface,
-      'editorWidget.border': '#FFFFFF1F',
-      'editorSuggestWidget.background': pal.surface,
-      'editorSuggestWidget.border': '#FFFFFF1F',
-      'editorSuggestWidget.selectedBackground': withAlpha(accent, '36'),
-      'editorHoverWidget.background': pal.surface,
-      'editorHoverWidget.border': '#FFFFFF1F',
-      'input.background': canvas,
+      'editorWidget.background': pal.elevated,
+      'editorWidget.border': '#FFFFFF22',
+      'editorSuggestWidget.background': pal.elevated,
+      'editorSuggestWidget.border': '#FFFFFF22',
+      'editorSuggestWidget.selectedBackground': withAlpha(accent, '2E'),
+      'editorHoverWidget.background': pal.elevated,
+      'editorHoverWidget.border': '#FFFFFF22',
+      'editorGutter.background': canvas,
+      'editorOverviewRuler.border': '#FFFFFF14',
+      'input.background': pal.surface,
       'input.foreground': text,
       focusBorder: accent,
-      'scrollbarSlider.background': '#FFFFFF1A',
-      'scrollbarSlider.hoverBackground': '#FFFFFF2C',
-      'scrollbarSlider.activeBackground': '#FFFFFF3D',
+      'scrollbarSlider.background': '#FFFFFF26',
+      'scrollbarSlider.hoverBackground': '#FFFFFF42',
+      'scrollbarSlider.activeBackground': '#FFFFFF57',
     },
   }
 }
@@ -143,7 +161,7 @@ export function initMonacoOfflineEnvironment(): void {
 }
 
 /**
- * 动态刷新 Monaco 日/夜主题定义并立即生效（融合自然预设色板与用户自定义配色，零重建实例）。
+ * 动态刷新 Monaco 日/夜主题定义并立即生效（直接对接单源 Design Token 预设与用户自定义配色，零重建实例）。
  */
 export function syncMonacoTheme(
   isDark: boolean,

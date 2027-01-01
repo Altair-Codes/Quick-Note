@@ -240,6 +240,20 @@ export interface SaveOutcome {
   lineEnding: LineEnding
 }
 
+export interface SavedImageAsset {
+  absolutePath: string
+  relativePath: string
+  filename: string
+  mimeType: string
+  byteLen: number
+}
+
+export interface LoadedImageAsset {
+  mimeType: string
+  bytes: number[]
+  byteLen: number
+}
+
 export interface SaveDocumentResponse {
   outcome: SaveOutcome
   savedRevision: number

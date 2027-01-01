@@ -23,6 +23,51 @@ function escapeHtml(text: string): string {
 }
 
 /**
+ * 校验并规范化 Markdown 预览允许加载的文档同目录（或子目录）相对图片路径：
+ * - 仅允许相对路径（拒绝 http/https/data/file/javascript 协议、绝对路径、空字节及任何 `..` 父目录逃逸）；
+ * - 允许前导 `./`（归一化后去除），保留受控相对路径供 Rust 后端二次 `canonicalize` 安全读取。
+ */
+export function resolveSafeRelativeImagePath(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim()
+  if (!trimmed || trimmed.includes('\0')) return null
+
+  const withoutSuffix = trimmed.split(/[?#]/)[0]?.trim() ?? ''
+  if (!withoutSuffix) return null
+
+  // 禁止协议、绝对路径、UNC/双斜杠及 Windows 盘符
+  const normalized = withoutSuffix.replace(/\\/g, '/')
+  if (
+    normalized.startsWith('/') ||
+    normalized.startsWith('//') ||
+    normalized.includes(':')
+  ) {
+    return null
+  }
+
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(normalized)
+  } catch {
+    return null
+  }
+
+  if (decoded.includes('\0') || decoded.startsWith('/') || decoded.includes(':')) {
+    return null
+  }
+
+  const segments = decoded.split('/')
+  const safeSegments: string[] = []
+  for (const seg of segments) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') return null
+    safeSegments.push(seg)
+  }
+
+  if (safeSegments.length === 0) return null
+  return safeSegments.join('/')
+}
+
+/**
  * 严格校验链接协议，彻底阻断 javascript: / vbscript: / data: 等 XSS 向量。
  */
 function sanitizeUrl(rawUrl: string): string | null {
@@ -66,7 +111,10 @@ function sanitizeUrl(rawUrl: string): string | null {
   return trimmed
 }
 
-function renderInline(raw: string): string {
+function renderInline(
+  raw: string,
+  resolvedLocalImages?: Readonly<Record<string, string>>,
+): string {
   if (!raw) return ''
 
   const tokens: string[] = []
@@ -81,14 +129,31 @@ function renderInline(raw: string): string {
     return stash(`<code class="md-inline-code">${escapeHtml(code.trim())}</code>`)
   })
 
-  // 2. 提取图片 ![alt](url) —— 离线场景下渲染安全占位胶囊，避免外链追踪与 onerror 向量
+  // 2. 提取图片 ![alt](url) —— 受控本地相对路径（如 assets/...）离线渲染为真实图片，外链仍保持安全占位防追踪
   working = working.replace(/!\[([^\]]*)\]\(([^)\n]+)\)/g, (_match, alt: string, rawHref: string) => {
-    const urlPart = rawHref.trim().split(/\s+/)[0] ?? ''
+    const trimmedHref = rawHref.trim()
+    // 支持带尖括号的含空格路径 `![alt](<assets/my img.png>)` 与常规 `![alt](assets/a.png "title")`
+    const urlPart = trimmedHref.startsWith('<') && trimmedHref.includes('>')
+      ? trimmedHref.slice(1, trimmedHref.indexOf('>')).trim()
+      : (trimmedHref.split(/\s+/)[0] ?? '')
     const safeUrl = sanitizeUrl(urlPart)
-    const label = escapeHtml(alt.trim() || urlPart || '图片')
+    const cleanAlt = alt.trim()
+    const label = escapeHtml(cleanAlt || urlPart || '图片')
     if (!safeUrl) {
       return stash(`<span class="md-image-placeholder md-image-blocked">[已拦截不安全图片：${label}]</span>`)
     }
+
+    const relativeKey = resolveSafeRelativeImagePath(safeUrl)
+    const resolvedBlobUrl = relativeKey ? resolvedLocalImages?.[relativeKey] : undefined
+    if (relativeKey && resolvedBlobUrl && resolvedBlobUrl.startsWith('blob:')) {
+      return stash(
+        `<figure class="md-image-figure" data-relative-src="${escapeHtml(relativeKey)}">` +
+          `<img class="md-local-image" src="${escapeHtml(resolvedBlobUrl)}" alt="${escapeHtml(cleanAlt || relativeKey)}" title="${escapeHtml(relativeKey)}" loading="lazy" />` +
+          (cleanAlt ? `<figcaption class="md-image-caption">${escapeHtml(cleanAlt)}</figcaption>` : '') +
+          `</figure>`,
+      )
+    }
+
     return stash(
       `<span class="md-image-placeholder" data-src="${escapeHtml(safeUrl)}" title="${escapeHtml(safeUrl)}">[图片：${label}]</span>`,
     )
@@ -190,6 +255,57 @@ function isBlockStarter(lines: string[], idx: number): boolean {
 export interface MarkdownRenderOptions {
   /** 是否注入 1-based 源码行号（data-source-line / data-source-line-end），供分栏预览双向精确滚动同步使用 */
   includeSourceLines?: boolean
+  /** 已通过 Rust 后端安全读取的文档相对路径图片映射（`relativePath -> blob:...`） */
+  resolvedLocalImages?: Readonly<Record<string, string>>
+}
+
+/**
+ * 提取 Markdown 正文中所有安全的文档同目录/子目录相对图片路径（忽略围栏代码块和行内代码）。
+ */
+export function extractMarkdownRelativeImagePaths(markdown: string): string[] {
+  if (!markdown) return []
+  const normalized = markdown.replace(/\r\n?/g, '\n')
+  const lines = normalized.split('\n')
+  const found = new Set<string>()
+  let inFence = false
+  let fenceCloseRe: RegExp | null = null
+
+  for (const line of lines) {
+    if (inFence) {
+      if (fenceCloseRe?.test(line)) {
+        inFence = false
+        fenceCloseRe = null
+      }
+      continue
+    }
+    const fenceMatch = line.match(FENCE_OPEN_RE)
+    if (fenceMatch) {
+      const markerChar = fenceMatch[1][0]
+      const markerLen = fenceMatch[1].length
+      inFence = true
+      fenceCloseRe = new RegExp(`^\\s{0,3}${markerChar}{${markerLen},}\\s*$`)
+      continue
+    }
+
+    // 先剔除行内代码再扫描图片语法
+    const withoutInlineCode = line.replace(/(`+)([^`]+?)\1/g, '')
+    const imgRe = /!\[[^\]]*\]\(([^)\n]+)\)/g
+    let match: RegExpExecArray | null
+    while ((match = imgRe.exec(withoutInlineCode)) !== null) {
+      const trimmedHref = match[1].trim()
+      const urlPart = trimmedHref.startsWith('<') && trimmedHref.includes('>')
+        ? trimmedHref.slice(1, trimmedHref.indexOf('>')).trim()
+        : (trimmedHref.split(/\s+/)[0] ?? '')
+      const safeUrl = sanitizeUrl(urlPart)
+      if (!safeUrl) continue
+      const rel = resolveSafeRelativeImagePath(safeUrl)
+      if (rel) {
+        found.add(rel)
+      }
+    }
+  }
+
+  return Array.from(found)
 }
 
 function sourceLineAttrs(startLine: number, endLine: number, enabled: boolean): string {
@@ -199,7 +315,12 @@ function sourceLineAttrs(startLine: number, endLine: number, enabled: boolean): 
   return ` data-source-line="${s}" data-source-line-end="${e}"`
 }
 
-function renderBlocks(lines: string[], baseLine = 1, includeSourceLines = false): string {
+function renderBlocks(
+  lines: string[],
+  baseLine = 1,
+  includeSourceLines = false,
+  resolvedLocalImages?: Readonly<Record<string, string>>,
+): string {
   const html: string[] = []
   let i = 0
 
@@ -256,7 +377,7 @@ function renderBlocks(lines: string[], baseLine = 1, includeSourceLines = false)
     if (headingMatch) {
       const startLine = baseLine + i
       const level = headingMatch[1].length
-      const content = renderInline((headingMatch[2] ?? '').trim())
+      const content = renderInline((headingMatch[2] ?? '').trim(), resolvedLocalImages)
       const lineAttr = sourceLineAttrs(startLine, startLine, includeSourceLines)
       html.push(`<h${level}${lineAttr}>${content}</h${level}>`)
       i++
@@ -285,7 +406,7 @@ function renderBlocks(lines: string[], baseLine = 1, includeSourceLines = false)
       const endLine = baseLine + i - 1
       const lineAttr = sourceLineAttrs(startLine, endLine, includeSourceLines)
       html.push(
-        `<blockquote${lineAttr}>${renderBlocks(quoteLines, startLine, includeSourceLines)}</blockquote>`,
+        `<blockquote${lineAttr}>${renderBlocks(quoteLines, startLine, includeSourceLines, resolvedLocalImages)}</blockquote>`,
       )
       continue
     }
@@ -309,7 +430,7 @@ function renderBlocks(lines: string[], baseLine = 1, includeSourceLines = false)
         .map((cell, colIdx) => {
           const align = aligns[colIdx]
           const styleAttr = align ? ` style="text-align:${align}"` : ''
-          return `<th${styleAttr}>${renderInline(cell)}</th>`
+          return `<th${styleAttr}>${renderInline(cell, resolvedLocalImages)}</th>`
         })
         .join('')
 
@@ -319,7 +440,7 @@ function renderBlocks(lines: string[], baseLine = 1, includeSourceLines = false)
             .map((_, colIdx) => {
               const align = aligns[colIdx]
               const styleAttr = align ? ` style="text-align:${align}"` : ''
-              return `<td${styleAttr}>${renderInline(cells[colIdx] ?? '')}</td>`
+              return `<td${styleAttr}>${renderInline(cells[colIdx] ?? '', resolvedLocalImages)}</td>`
             })
             .join('')
           return `<tr${sourceLineAttrs(sourceLine, sourceLine, includeSourceLines)}>${tds}</tr>`
@@ -350,7 +471,7 @@ function renderBlocks(lines: string[], baseLine = 1, includeSourceLines = false)
         if (taskMatch) {
           hasTaskItem = true
           const checked = taskMatch[1].toLowerCase() === 'x'
-          const body = renderInline(taskMatch[2])
+          const body = renderInline(taskMatch[2], resolvedLocalImages)
           items.push(
             `<li class="md-task-item${checked ? ' is-checked' : ''}"${itemAttr}>` +
               `<input type="checkbox" disabled${checked ? ' checked' : ''} />` +
@@ -358,7 +479,7 @@ function renderBlocks(lines: string[], baseLine = 1, includeSourceLines = false)
               `</li>`,
           )
         } else {
-          items.push(`<li${itemAttr}>${renderInline(itemText)}</li>`)
+          items.push(`<li${itemAttr}>${renderInline(itemText, resolvedLocalImages)}</li>`)
         }
         i++
       }
@@ -379,7 +500,7 @@ function renderBlocks(lines: string[], baseLine = 1, includeSourceLines = false)
         if (!m) break
         const itemLine = baseLine + i
         const itemAttr = sourceLineAttrs(itemLine, itemLine, includeSourceLines)
-        items.push(`<li${itemAttr}>${renderInline(m[2].trim())}</li>`)
+        items.push(`<li${itemAttr}>${renderInline(m[2].trim(), resolvedLocalImages)}</li>`)
         i++
       }
       const endLine = baseLine + i - 1
@@ -397,7 +518,9 @@ function renderBlocks(lines: string[], baseLine = 1, includeSourceLines = false)
       i++
     }
     const endLine = baseLine + i - 1
-    const paraHtml = paraLines.map((pl) => renderInline(pl)).join('<br />')
+    const paraHtml = paraLines
+      .map((pl) => renderInline(pl, resolvedLocalImages))
+      .join('<br />')
     const lineAttr = sourceLineAttrs(startLine, endLine, includeSourceLines)
     html.push(`<p${lineAttr}>${paraHtml}</p>`)
   }
@@ -407,7 +530,7 @@ function renderBlocks(lines: string[], baseLine = 1, includeSourceLines = false)
 
 /**
  * 零外部依赖、离线安全 Markdown 渲染器：
- * 先严格转义 HTML，禁用危险链接协议，支持 GFM 常用语法与代码块复制结构。
+ * 先严格转义 HTML，禁用危险链接协议，支持 GFM 常用语法、代码块复制结构与受控本地相对路径图片。
  */
 export function renderMarkdownToSafeHtml(
   markdown: string,
@@ -415,5 +538,10 @@ export function renderMarkdownToSafeHtml(
 ): string {
   if (!markdown) return ''
   const normalized = markdown.replace(/\r\n?/g, '\n')
-  return renderBlocks(normalized.split('\n'), 1, Boolean(options?.includeSourceLines))
+  return renderBlocks(
+    normalized.split('\n'),
+    1,
+    Boolean(options?.includeSourceLines),
+    options?.resolvedLocalImages,
+  )
 }

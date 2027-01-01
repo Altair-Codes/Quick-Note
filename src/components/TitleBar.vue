@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import Icon from './Icon.vue'
 import ThemeToggleButton from './ThemeToggleButton.vue'
+import RenameInput from './titlebar/RenameInput.vue'
+import TabStrip from './titlebar/TabStrip.vue'
+import TabContextMenu from './titlebar/TabContextMenu.vue'
 import { useDocumentsStore } from '../stores/documents'
 import { useSettingsStore } from '../stores/settings'
 import { useUiStore } from '../stores/ui'
 import { useUpdaterStore } from '../stores/updater'
 import { executeCommand } from '../commands/registry'
 import { buildEffectiveBindings, formatShortcutLabel } from '../commands/keymap'
-import { fileBadgeSpec } from '../editor/languages'
 import { formatMiddleEllipsisFilename } from '../editor/formats'
 import { isMarkdownDocument } from '../editor/markdown'
 import { runThemeWaveTransition } from '../utils/spring'
@@ -28,7 +30,6 @@ const updaterStore = useUpdaterStore()
 const isMac = computed(() => settingsStore.isMac)
 const activeDoc = computed(() => docsStore.activeDoc)
 const multiTab = computed(() => docsStore.hasMultipleTabs)
-const hasMultiSelection = computed(() => docsStore.selectedTabIds.length > 1)
 
 const effectiveDark = computed(() =>
   settingsStore.resolveEffectiveDark(activeDoc.value?.languageId ?? 'plaintext'),
@@ -41,6 +42,14 @@ const activeViewOpts = computed(() =>
 const isActiveDocMarkdown = computed(() =>
   activeDoc.value ? isMarkdownDocument(activeDoc.value.languageId, activeDoc.value.title) : false,
 )
+
+const dirtyMap = computed<Record<string, boolean>>(() => {
+  const map: Record<string, boolean> = {}
+  for (const doc of docsStore.docs) {
+    map[doc.docId] = docsStore.isDirty(doc)
+  }
+  return map
+})
 
 const shortcutMap = computed(() => {
   const bindings = buildEffectiveBindings(settingsStore.settings.keymapOverrides)
@@ -57,24 +66,12 @@ function shortcutFor(commandId: string): string {
 
 const renamingDocId = ref<string | null>(null)
 const renameDraft = ref('')
-const renameInputRef = ref<HTMLInputElement | null>(null)
-
 const contextMenu = ref<{ x: number; y: number; docId: string } | null>(null)
-const dragFromIndex = ref<number | null>(null)
 
 function startRename(doc: EditorDocument): void {
   contextMenu.value = null
   renamingDocId.value = doc.docId
   renameDraft.value = doc.title
-  void nextTick(() => {
-    renameInputRef.value?.focus()
-    const dot = renameDraft.value.lastIndexOf('.')
-    if (dot > 0) {
-      renameInputRef.value?.setSelectionRange(0, dot)
-    } else {
-      renameInputRef.value?.select()
-    }
-  })
 }
 
 async function commitRename(): Promise<void> {
@@ -123,10 +120,6 @@ const singleDisplayTitle = computed(() => {
   if (!activeDoc.value) return '未命名'
   return formatMiddleEllipsisFilename(activeDoc.value.title, 38)
 })
-
-function tabDisplayLabel(title: string): string {
-  return formatMiddleEllipsisFilename(title, 22)
-}
 
 function onTabClick(ev: MouseEvent, docId: string): void {
   docsStore.handleTabClick(docId, {
@@ -188,17 +181,6 @@ function closeToRight(docId: string): void {
       emit('request-close-tab', d.docId)
     }
   }
-}
-
-function onDragStart(idx: number): void {
-  dragFromIndex.value = idx
-}
-
-function onDropTab(targetIdx: number): void {
-  if (dragFromIndex.value !== null) {
-    docsStore.reorderTabs(dragFromIndex.value, targetIdx)
-  }
-  dragFromIndex.value = null
 }
 
 function toggleLayoutMenu(): void {
@@ -296,23 +278,22 @@ async function winClose(): Promise<void> {
       </div>
     </div>
 
+    <!-- 单文档居中标题胶囊 ↔ 多标签条平滑 morph 过渡 -->
     <div class="titlebar-center" data-tauri-drag-region>
-      <template v-if="!multiTab && activeDoc">
+      <Transition name="titlebar-morph">
         <div
+          v-if="!multiTab && activeDoc"
+          key="single-capsule"
           class="single-doc-title glass-capsule"
           @dblclick.stop="startRename(activeDoc)"
           @contextmenu="openTabMenu($event, activeDoc.docId)"
         >
-          <input
+          <RenameInput
             v-if="renamingDocId === activeDoc.docId"
-            ref="renameInputRef"
             v-model="renameDraft"
-            type="text"
-            class="rename-input"
-            @keydown.enter.prevent="commitRename"
-            @keydown.escape.prevent="cancelRename"
-            @blur="commitRename"
-            @click.stop
+            variant="single"
+            @commit="commitRename"
+            @cancel="cancelRename"
           />
           <button
             v-else
@@ -326,84 +307,32 @@ async function winClose(): Promise<void> {
             <Icon name="chevron-down" :size="12" class="disclosure-chevron" />
           </button>
         </div>
-      </template>
 
-      <template v-else>
-        <div class="tabs-strip" role="tablist">
-          <div
-            v-for="(doc, idx) in docsStore.docs"
-            :key="doc.docId"
-            role="tab"
-            :aria-selected="doc.docId === docsStore.activeDocId"
-            class="tab-item"
-            :class="{
-              active: doc.docId === docsStore.activeDocId,
-              multiSelected: docsStore.selectedTabIds.includes(doc.docId),
-              pinned: doc.pinned,
-            }"
-            :title="`${doc.boundPath || doc.title}（${isMac ? '⌘' : 'Ctrl'}+点击可多选标签）`"
-            draggable="true"
-            @click.stop="onTabClick($event, doc.docId)"
-            @dblclick.stop="startRename(doc)"
-            @contextmenu="openTabMenu($event, doc.docId)"
-            @dragstart="onDragStart(idx)"
-            @dragover.prevent
-            @drop.prevent="onDropTab(idx)"
-          >
-            <span
-              v-if="fileBadgeSpec(doc.title).text"
-              class="file-badge"
-              :style="{ color: fileBadgeSpec(doc.title).color }"
-            >
-              {{ fileBadgeSpec(doc.title).text }}
-            </span>
-            <Icon v-else name="file" :size="13" class="tab-file-icon" />
-
-            <input
-              v-if="renamingDocId === doc.docId"
-              ref="renameInputRef"
-              v-model="renameDraft"
-              type="text"
-              class="rename-input tab-rename"
-              @keydown.enter.prevent="commitRename"
-              @keydown.escape.prevent="cancelRename"
-              @blur="commitRename"
-              @click.stop
-            />
-            <span v-else class="tab-label">{{ tabDisplayLabel(doc.title) }}</span>
-
-            <span v-if="doc.pinned" class="pin-mark" title="已固定">
-              <Icon name="pin" :size="11" />
-            </span>
-            <span v-if="docsStore.isDirty(doc)" class="dirty-dot" title="未保存改动" />
-            <button
-              class="tab-close-btn"
-              title="关闭标签"
-              aria-label="关闭标签"
-              @click.stop="emit('request-close-tab', doc.docId)"
-            >
-              <Icon name="close" :size="11" />
-            </button>
-          </div>
-
-          <button
-            class="icon-btn capsule-btn tab-add-btn glass-capsule"
-            :title="shortcutFor('file.new') ? `新建文档 (${shortcutFor('file.new')})` : '新建文档'"
-            aria-label="新建文档"
-            @click.stop="executeCommand('file.new')"
-          >
-            <Icon name="plus" :size="14" />
-          </button>
-
-          <!-- 标签多选批处理工具条 -->
-          <div v-if="hasMultiSelection" class="multi-tab-bar glass-capsule" @click.stop>
-            <span class="multi-count tabular-nums">已选 {{ docsStore.selectedTabIds.length }}</span>
-            <button class="multi-pill" @click="docsStore.splitSelectedTabs()">分栏对照</button>
-            <button class="multi-pill danger" @click="closeSelectedTabs">关闭所选</button>
-            <button class="multi-pill" @click="docsStore.clearTabSelection()">取消</button>
-          </div>
-        </div>
-      </template>
+        <TabStrip
+          v-else-if="multiTab"
+          key="multi-strip"
+          :docs="docsStore.docs"
+          :active-doc-id="docsStore.activeDocId"
+          :selected-tab-ids="docsStore.selectedTabIds"
+          :renaming-doc-id="renamingDocId"
+          :rename-draft="renameDraft"
+          :is-mac="isMac"
+          :new-doc-shortcut="shortcutFor('file.new')"
+          :dirty-map="dirtyMap"
+          @tab-click="onTabClick"
+          @start-rename="startRename"
+          @update:rename-draft="renameDraft = $event"
+          @commit-rename="commitRename"
+          @cancel-rename="cancelRename"
+          @open-menu="openTabMenu"
+          @close-tab="emit('request-close-tab', $event)"
+          @new-doc="executeCommand('file.new')"
+          @reorder-tabs="(from, to) => docsStore.reorderTabs(from, to)"
+          @split-selected="docsStore.splitSelectedTabs()"
+          @close-selected="closeSelectedTabs"
+          @clear-selection="docsStore.clearTabSelection()"
+        />
+      </Transition>
     </div>
 
     <div class="titlebar-right" data-tauri-drag-region>
@@ -635,41 +564,23 @@ async function winClose(): Promise<void> {
       </div>
     </div>
 
-    <Transition name="glass-pop">
-      <div
-        v-if="contextMenu && contextDoc"
-        class="glass-popover floating-menu context-menu"
-        :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
-        @click.stop
-      >
-        <button class="menu-row" @click="startRename(contextDoc)">重命名…</button>
-        <button class="menu-row" @click="docsStore.requestManualSave(contextDoc.docId, 'save_as'); closeContextMenu()">
-          另存为…
-        </button>
-        <button class="menu-row" @click="docsStore.requestManualSave(contextDoc.docId, 'save_copy'); closeContextMenu()">
-          保存副本…
-        </button>
-        <button v-if="contextDoc.boundPath" class="menu-row" @click="copyDocPath(contextDoc)">
-          复制文件路径
-        </button>
-        <button v-if="contextDoc.boundPath" class="menu-row" @click="revealDoc(contextDoc)">
-          在 {{ settingsStore.env.fileManagerName }} 中显示
-        </button>
-        <div class="menu-divider" />
-        <button class="menu-row" @click="openInSplit(contextDoc)">在右侧分栏对照</button>
-        <button class="menu-row" @click="docsStore.togglePinTab(contextDoc.docId); closeContextMenu()">
-          {{ contextDoc.pinned ? '取消固定标签' : '固定标签' }}
-        </button>
-        <template v-if="multiTab">
-          <div class="menu-divider" />
-          <button class="menu-row" @click="closeOthers(contextDoc.docId)">关闭其他标签</button>
-          <button class="menu-row" @click="closeToRight(contextDoc.docId)">关闭右侧标签</button>
-          <button class="menu-row danger" @click="emit('request-close-tab', contextDoc.docId); closeContextMenu()">
-            关闭标签
-          </button>
-        </template>
-      </div>
-    </Transition>
+    <TabContextMenu
+      :doc="contextDoc"
+      :x="contextMenu?.x ?? 0"
+      :y="contextMenu?.y ?? 0"
+      :multi-tab="multiTab"
+      :file-manager-name="settingsStore.env.fileManagerName"
+      @rename="startRename"
+      @save-as="(d) => { docsStore.requestManualSave(d.docId, 'save_as'); closeContextMenu() }"
+      @save-copy="(d) => { docsStore.requestManualSave(d.docId, 'save_copy'); closeContextMenu() }"
+      @copy-path="copyDocPath"
+      @reveal="revealDoc"
+      @open-split="openInSplit"
+      @toggle-pin="(d) => { docsStore.togglePinTab(d.docId); closeContextMenu() }"
+      @close-others="closeOthers"
+      @close-to-right="closeToRight"
+      @close-tab="(id) => { emit('request-close-tab', id); closeContextMenu() }"
+    />
   </header>
 </template>
 
@@ -679,8 +590,11 @@ async function winClose(): Promise<void> {
   align-items: center;
   height: var(--titlebar-height);
   padding: 0 12px;
-  background: var(--bg-titlebar);
+  background-color: var(--bg-titlebar-glass, var(--bg-titlebar));
+  backdrop-filter: var(--glass-capsule-filter);
+  -webkit-backdrop-filter: var(--glass-capsule-filter);
   border-bottom: 1px solid var(--border-hairline);
+  box-shadow: inset 0 -1px 0 var(--glass-capsule-rim);
   gap: 10px;
   flex-shrink: 0;
   position: relative;
@@ -711,14 +625,14 @@ async function winClose(): Promise<void> {
   align-items: center;
   height: 32px;
   padding: 1px 2px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill, 999px);
   gap: 2px;
 }
 
 .capsule-btn {
   width: 28px;
   height: 28px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill, 999px);
   flex-shrink: 0;
 }
 
@@ -728,6 +642,7 @@ async function winClose(): Promise<void> {
 }
 
 .titlebar-center {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -736,12 +651,37 @@ async function winClose(): Promise<void> {
   height: 100%;
 }
 
+/* 单文档居中胶囊 ↔ 多标签条平滑 morph 过渡 */
+.titlebar-morph-enter-active {
+  transition:
+    opacity 200ms var(--ease-apple-out),
+    transform 240ms cubic-bezier(0.22, 1.14, 0.36, 1);
+}
+
+.titlebar-morph-leave-active {
+  position: absolute;
+  pointer-events: none;
+  transition:
+    opacity 135ms ease-in,
+    transform 160ms var(--ease-apple-out);
+}
+
+.titlebar-morph-enter-from {
+  opacity: 0;
+  transform: scale(0.94, 0.9);
+}
+
+.titlebar-morph-leave-to {
+  opacity: 0;
+  transform: scale(0.96, 0.92);
+}
+
 .single-doc-title {
   display: inline-flex;
   align-items: center;
   height: 32px;
   padding: 1px 3px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill, 999px);
   max-width: min(100%, 400px);
 }
 
@@ -756,8 +696,8 @@ async function winClose(): Promise<void> {
   gap: 6px;
   height: 28px;
   padding: 0 10px;
-  border-radius: 999px;
-  font-size: 13px;
+  border-radius: var(--radius-pill, 999px);
+  font-size: var(--font-size-body, 13px);
   font-weight: 500;
   color: var(--text-primary);
   max-width: 100%;
@@ -778,127 +718,6 @@ async function winClose(): Promise<void> {
   white-space: nowrap;
 }
 
-.disclosure-chevron {
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.tabs-strip {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  max-width: 100%;
-  height: 100%;
-  overflow-x: auto;
-  padding: 0 4px;
-  scrollbar-width: none;
-}
-
-.tabs-strip::-webkit-scrollbar {
-  display: none;
-}
-
-.tab-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 8px 0 11px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  max-width: 204px;
-  min-width: 82px;
-  flex-shrink: 0;
-  border: 1px solid transparent;
-  transition:
-    background-color 150ms var(--ease-apple-out),
-    color 150ms var(--ease-apple-out),
-    border-color 150ms var(--ease-apple-out),
-    box-shadow 150ms var(--ease-apple-out);
-}
-
-.tab-item:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.tab-item.active {
-  background-color: var(--glass-bg-elevated, var(--bg-active-tab));
-  background-image: var(--glass-sheen);
-  color: var(--text-primary);
-  font-weight: 500;
-  border-color: var(--glass-border, var(--border-popover));
-  box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
-    0 1px 4px rgba(0, 0, 0, 0.08);
-  backdrop-filter: blur(16px) saturate(165%);
-}
-
-.tab-item.multiSelected {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.multi-tab-bar {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 30px;
-  margin-left: 6px;
-  padding: 0 8px;
-  border-radius: 999px;
-  flex-shrink: 0;
-}
-
-.multi-count {
-  font-size: 11px;
-  color: var(--text-muted);
-  padding: 0 3px;
-}
-
-.multi-pill {
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  color: var(--text-primary);
-  transition: background-color 120ms ease;
-}
-
-.multi-pill:hover {
-  background: var(--bg-hover);
-}
-
-.multi-pill.danger {
-  color: var(--danger);
-}
-
-.file-badge {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  flex-shrink: 0;
-}
-
-.tab-file-icon {
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.tab-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-}
-
-.pin-mark {
-  display: inline-flex;
-  color: var(--text-muted);
-}
-
 .dirty-dot {
   width: 6px;
   height: 6px;
@@ -907,46 +726,9 @@ async function winClose(): Promise<void> {
   flex-shrink: 0;
 }
 
-.tab-close-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 17px;
-  height: 17px;
-  border-radius: 999px;
+.disclosure-chevron {
   color: var(--text-muted);
-  opacity: 0;
-  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
-}
-
-.tab-item:hover .tab-close-btn,
-.tab-item.active .tab-close-btn {
-  opacity: 0.85;
-}
-
-.tab-close-btn:hover {
-  opacity: 1;
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.tab-add-btn {
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-}
-
-.rename-input {
-  height: 24px;
-  padding: 0 10px;
-  font-size: 12.5px;
-  min-width: 160px;
-  border-radius: 999px;
-}
-
-.tab-rename {
-  min-width: 80px;
-  max-width: 130px;
 }
 
 .more-anchor {
@@ -975,13 +757,9 @@ async function winClose(): Promise<void> {
   padding: 6px;
 }
 
-.context-menu {
-  transform-origin: top left;
-}
-
 .menu-section-label {
   padding: 4px 9px 3px;
-  font-size: 10.5px;
+  font-size: var(--font-size-caption, 11px);
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--text-muted);
@@ -1001,7 +779,7 @@ async function winClose(): Promise<void> {
   height: 28px;
   padding: 0 8px;
   border-radius: var(--radius-item, 8px);
-  font-size: 12px;
+  font-size: var(--font-size-caption, 11px);
   color: var(--text-secondary);
   background: var(--bg-hover);
   border: 1px solid transparent;
@@ -1047,7 +825,7 @@ async function winClose(): Promise<void> {
   width: 100%;
   padding: 6px 9px;
   border-radius: var(--radius-item, 8px);
-  font-size: 12.5px;
+  font-size: var(--font-size-body, 13px);
   text-align: left;
   color: var(--text-primary);
   transition: background-color 110ms ease, color 110ms ease;
@@ -1060,29 +838,21 @@ async function winClose(): Promise<void> {
 
 .menu-row:hover .menu-shortcut,
 .menu-row:hover .menu-check {
-  color: rgba(255, 255, 255, 0.88);
-}
-
-.menu-row.danger {
-  color: var(--danger);
-}
-
-.menu-row.danger:hover {
-  background: var(--danger);
-  color: #fff;
+  color: var(--text-on-accent);
+  opacity: 0.88;
 }
 
 .menu-shortcut {
-  font-size: 11px;
+  font-size: var(--font-size-caption, 11px);
   color: var(--text-muted);
   flex-shrink: 0;
 }
 
 .menu-update-pill {
-  font-size: 10.5px;
+  font-size: var(--font-size-caption, 11px);
   font-weight: 600;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill, 999px);
   background: var(--accent-soft);
   color: var(--accent);
   flex-shrink: 0;
@@ -1090,7 +860,7 @@ async function winClose(): Promise<void> {
 
 .menu-row:hover .menu-update-pill {
   background: rgba(255, 255, 255, 0.24);
-  color: #ffffff;
+  color: var(--text-on-accent);
 }
 
 .menu-check {
@@ -1127,13 +897,29 @@ async function winClose(): Promise<void> {
 }
 
 .win-btn.win-close:hover {
-  background: #e81123;
-  color: #ffffff;
+  background: var(--danger);
+  color: var(--text-on-accent);
 }
 
 @media (max-width: 640px) {
   .hide-narrow {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .titlebar-morph-enter-active,
+  .titlebar-morph-leave-active {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .titlebar {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background-color: var(--bg-titlebar);
+    box-shadow: none;
   }
 }
 </style>

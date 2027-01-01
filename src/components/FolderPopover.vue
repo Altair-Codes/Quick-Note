@@ -224,9 +224,9 @@ async function copyBoundPath(): Promise<void> {
   bottom: -5.5px;
   width: 11px;
   height: 11px;
-  background: var(--glass-bg-elevated, var(--bg-popover));
-  border-right: 1px solid var(--glass-border, var(--border-popover));
-  border-bottom: 1px solid var(--glass-border, var(--border-popover));
+  background: var(--glass-popover-bg, var(--bg-popover));
+  border-right: 1px solid var(--glass-popover-border, var(--border-popover));
+  border-bottom: 1px solid var(--glass-popover-border, var(--border-popover));
   transform: rotate(45deg);
   clip-path: polygon(100% 0, 100% 100%, 0 100%);
   pointer-events: none;
@@ -234,14 +234,14 @@ async function copyBoundPath(): Promise<void> {
 
 .popover-header {
   padding: 2px 10px 7px;
-  font-size: 13px;
+  font-size: var(--font-size-body, 13px);
   font-weight: 600;
   color: var(--text-primary);
 }
 
 .popover-section-title {
   padding: 4px 10px 4px;
-  font-size: 11px;
+  font-size: var(--font-size-caption, 11px);
   font-weight: 500;
   color: var(--text-muted);
 }
@@ -252,14 +252,14 @@ async function copyBoundPath(): Promise<void> {
   gap: 9px;
   width: 100%;
   padding: 7px 10px;
-  border-radius: 7px;
-  font-size: 13px;
+  border-radius: var(--radius-item, 8px);
+  font-size: var(--font-size-body, 13px);
   color: var(--text-primary);
   text-align: left;
   transition:
     background-color 110ms ease,
     color 110ms ease,
-    transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform 110ms var(--ease-apple-out);
 }
 
 .popover-row:active {

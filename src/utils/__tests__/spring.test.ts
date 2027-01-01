@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  SPRING_PRESETS,
+  getSpringPreset,
   isSpringSettled,
   prefersReducedMotion,
   runThemeWaveTransition,
@@ -7,6 +9,7 @@ import {
   stepSpring,
   type SpringState,
 } from '../spring'
+import { GENERATED_SPRINGS } from '../../styles/generated-tokens'
 
 describe('物理弹簧引擎 spring.ts', () => {
   it('springFromDurationBounce 正确换算刚度与阻尼并保护极端参数', () => {
@@ -23,8 +26,19 @@ describe('物理弹簧引擎 spring.ts', () => {
     expect(Number.isFinite(extreme.damping)).toBe(true)
   })
 
+  it('SPRING_PRESETS 严格绑定单源三档预设（snappy / gentle / bouncy）', () => {
+    for (const key of ['snappy', 'gentle', 'bouncy'] as const) {
+      const preset = getSpringPreset(key)
+      expect(preset.stiffness).toBe(GENERATED_SPRINGS[key].stiffness)
+      expect(preset.damping).toBe(GENERATED_SPRINGS[key].damping)
+      expect(preset.mass).toBe(GENERATED_SPRINGS[key].mass)
+    }
+    expect(SPRING_PRESETS.snappy.stiffness).toBeGreaterThan(SPRING_PRESETS.gentle.stiffness)
+    expect(SPRING_PRESETS.gentle.stiffness).toBeGreaterThan(SPRING_PRESETS.bouncy.stiffness)
+  })
+
   it('stepSpring 正常收敛至目标值', () => {
-    const params = { stiffness: 320, damping: 23, mass: 1 }
+    const params = SPRING_PRESETS.gentle
     let state: SpringState = { value: 0, velocity: 0 }
     const dt = 1 / 60
 
@@ -37,7 +51,7 @@ describe('物理弹簧引擎 spring.ts', () => {
   })
 
   it('中途更换目标继承当前速度并平滑掉头', () => {
-    const params = { stiffness: 320, damping: 23, mass: 1 }
+    const params = SPRING_PRESETS.gentle
     let state: SpringState = { value: 0, velocity: 0 }
     const dt = 1 / 60
 

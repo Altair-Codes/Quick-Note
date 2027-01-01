@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import TreeItem from './TreeItem.vue'
+import SpringCollapse from './SpringCollapse.vue'
 import SpringSegmentedControl from './SpringSegmentedControl.vue'
 import { useWorkspaceStore } from '../stores/workspace'
 import { useDocumentsStore, basenameOf, dirnameOf } from '../stores/documents'
@@ -330,7 +331,7 @@ function formatTime(ms: number): string {
 
 <template>
   <aside
-    class="sidebar glass-surface"
+    class="sidebar glass-sidebar"
     :style="{ width: sidebarWidth + 'px' }"
     @click="treeContext = null; draftMoreMenu = null"
   >
@@ -389,10 +390,9 @@ function formatTime(ms: number): string {
         <div v-for="root in workspace.roots" :key="root" class="workspace-root-block">
           <div class="tree-root-header" @contextmenu.prevent="openRootContext($event, root)">
             <button class="tree-root-btn" :title="root" @click="workspace.toggleDirectory(root)">
-              <Icon
-                :name="workspace.expandedDirs[root] ? 'chevron-down' : 'chevron-right'"
-                :size="11"
-              />
+              <span class="root-chevron" :class="{ expanded: workspace.expandedDirs[root] }">
+                <Icon name="chevron-right" :size="11" />
+              </span>
               <Icon name="folder-open" :size="14" class="root-folder-icon" />
               <span class="root-title">{{ basenameOf(root) }}</span>
             </button>
@@ -414,15 +414,17 @@ function formatTime(ms: number): string {
             </div>
           </div>
 
-          <div v-if="workspace.expandedDirs[root]" class="tree-list">
-            <TreeItem
-              v-for="entry in workspace.childrenByDir[root] ?? []"
-              :key="entry.path"
-              :entry="entry"
-              :depth="1"
-              @context="onTreeContext"
-            />
-          </div>
+          <SpringCollapse>
+            <div v-if="workspace.expandedDirs[root]" class="tree-list">
+              <TreeItem
+                v-for="entry in workspace.childrenByDir[root] ?? []"
+                :key="entry.path"
+                :entry="entry"
+                :depth="1"
+                @context="onTreeContext"
+              />
+            </div>
+          </SpringCollapse>
         </div>
 
         <div class="workspace-footer-actions">
@@ -820,7 +822,6 @@ function formatTime(ms: number): string {
   margin: 8px 0 8px 8px;
   height: calc(100% - 16px);
   border-radius: var(--radius-shell, 14px);
-  background-color: var(--glass-bg-sidebar, var(--glass-bg, var(--bg-sidebar)));
   overflow: hidden;
   position: relative;
   z-index: 15;
@@ -865,7 +866,7 @@ function formatTime(ms: number): string {
 }
 
 .subbar-label {
-  font-size: 11px;
+  font-size: var(--font-size-caption, 11px);
   font-weight: 600;
   color: var(--text-muted);
   letter-spacing: 0.02em;
@@ -896,9 +897,21 @@ function formatTime(ms: number): string {
   align-items: center;
   gap: 5px;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--font-size-body, 13px);
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.root-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  transition: transform 200ms var(--ease-apple-out);
+}
+
+.root-chevron.expanded {
+  transform: rotate(90deg);
 }
 
 .root-folder-icon {
@@ -1066,17 +1079,18 @@ function formatTime(ms: number): string {
 
 .flag-btn {
   padding: 2px 7px;
-  border-radius: 6px;
-  font-size: 11px;
+  border-radius: var(--radius-sm, 6px);
+  font-size: var(--font-size-caption, 11px);
   border: 1px solid var(--border-control);
   color: var(--text-secondary);
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 .flag-btn.active {
-  background: var(--accent);
+  background: var(--selection-bg, var(--accent-soft));
   border-color: var(--accent);
-  color: var(--text-on-accent);
+  color: var(--selection-fg, var(--accent));
+  font-weight: 600;
 }
 
 .filter-inputs,
@@ -1173,17 +1187,15 @@ function formatTime(ms: number): string {
 }
 
 .replace-cnt {
-  font-size: 10.5px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--accent-soft);
+  font-size: var(--font-size-caption, 11px);
+  font-weight: 600;
   color: var(--accent);
 }
 
 .replace-diff-line {
   margin-top: 4px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--font-size-caption, 11px);
   line-height: 1.45;
   overflow: hidden;
 }
@@ -1196,7 +1208,7 @@ function formatTime(ms: number): string {
 }
 
 .diff-after {
-  color: #2f9e44;
+  color: var(--success);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1254,7 +1266,7 @@ function formatTime(ms: number): string {
 
 .list-heading {
   padding: 4px 12px;
-  font-size: 11px;
+  font-size: var(--font-size-caption, 11px);
   font-weight: 600;
   color: var(--text-muted);
 }
@@ -1267,7 +1279,7 @@ function formatTime(ms: number): string {
   margin: 1px 6px;
   padding: 6px 9px;
   border-radius: var(--radius-item, 8px);
-  font-size: 12.5px;
+  font-size: var(--font-size-body, 13px);
   color: var(--text-primary);
   text-align: left;
   transition: background-color 110ms ease;
@@ -1328,9 +1340,23 @@ function formatTime(ms: number): string {
   align-items: center;
   gap: 6px;
   margin: 2px 6px;
-  padding: 7px 9px;
+  padding: 7px 9px 7px 11px;
   border-radius: var(--radius-item, 8px);
-  transition: background-color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.draft-row::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: var(--selection-indicator-width, 3px);
+  border-radius: var(--selection-indicator-radius, 2px);
+  background: var(--selection-indicator, var(--accent));
+  opacity: 0;
+  transform: scaleY(0.4);
+  transition: opacity 140ms var(--ease-apple-out), transform 180ms var(--ease-apple-out);
 }
 
 .draft-row:hover {
@@ -1338,7 +1364,12 @@ function formatTime(ms: number): string {
 }
 
 .draft-row.active {
-  background: var(--bg-selected-neutral);
+  background: var(--selection-bg, var(--bg-tree-selected));
+}
+
+.draft-row.active::before {
+  opacity: 1;
+  transform: scaleY(1);
 }
 
 .draft-open {
@@ -1348,12 +1379,17 @@ function formatTime(ms: number): string {
 }
 
 .draft-title {
-  font-size: 12.5px;
+  font-size: var(--font-size-body, 13px);
   font-weight: 500;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.draft-row.active .draft-title {
+  color: var(--selection-fg, var(--accent));
+  font-weight: 600;
 }
 
 .draft-meta-line {
@@ -1362,7 +1398,7 @@ function formatTime(ms: number): string {
   justify-content: space-between;
   gap: 6px;
   margin-top: 3px;
-  font-size: 11px;
+  font-size: var(--font-size-caption, 11px);
   color: var(--text-muted);
 }
 
@@ -1438,7 +1474,7 @@ function formatTime(ms: number): string {
   width: 100%;
   padding: 6px 9px;
   border-radius: var(--radius-item, 8px);
-  font-size: 12.5px;
+  font-size: var(--font-size-body, 13px);
   text-align: left;
   color: var(--text-primary);
   transition: background-color 110ms ease, color 110ms ease;
@@ -1455,12 +1491,19 @@ function formatTime(ms: number): string {
 
 .menu-row.danger:hover {
   background: var(--danger);
-  color: #fff;
+  color: var(--text-on-accent);
 }
 
 .menu-divider {
   height: 1px;
   margin: 4px 6px;
   background: var(--border-hairline);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root-chevron,
+  .draft-row::before {
+    transition: none;
+  }
 }
 </style>

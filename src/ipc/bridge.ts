@@ -21,6 +21,7 @@ import type {
   LargeFileMatch,
   LineEnding,
   LoadedDocument,
+  LoadedImageAsset,
   MigrationStatusResponse,
   ProjectReplacePreview,
   ProjectSearchResult,
@@ -34,6 +35,7 @@ import type {
   SaveDocumentResponse,
   SaveOrigin,
   SaveOutcome,
+  SavedImageAsset,
   SessionSnapshot,
   TreeEntry,
   UpdateStateSnapshot,
@@ -181,6 +183,19 @@ export const ipc = {
         expectedBoundIdentity: req.expectedBoundIdentity ?? null,
         forceOverwrite: req.forceOverwrite ?? false,
       },
+    }),
+
+  savePastedImage: (documentPath: string, bytes: Uint8Array, filenamePrefix?: string | null) =>
+    invoke<SavedImageAsset>('save_pasted_image', {
+      documentPath,
+      bytes: Array.from(bytes),
+      filenamePrefix: filenamePrefix ?? null,
+    }),
+
+  readMarkdownRelativeImage: (documentPath: string, relativeSrc: string) =>
+    invoke<LoadedImageAsset>('read_markdown_relative_image', {
+      documentPath,
+      relativeSrc,
     }),
 
   checkExternalChange: (

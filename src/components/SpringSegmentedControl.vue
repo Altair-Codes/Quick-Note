@@ -2,10 +2,10 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon, { type IconName } from './Icon.vue'
 import {
+  SPRING_PRESETS,
   isSpringSettled,
   prefersReducedMotion,
   stepSpring,
-  type SpringParams,
   type SpringState,
 } from '../utils/spring'
 
@@ -34,8 +34,8 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
 }>()
 
-// 遵循 liquid-glass-micro-interactions 包 01 分段胶囊物理规格：k=320, c=23
-const SEGMENT_SPRING: SpringParams = { stiffness: 320, damping: 23, mass: 1 }
+// 统一引用单源三档弹簧预设（gentle：分段胶囊滑块）
+const SEGMENT_SPRING = SPRING_PRESETS.gentle
 
 const trackRef = ref<HTMLElement | null>(null)
 const buttonRefs = new Map<string, HTMLButtonElement>()
@@ -274,14 +274,24 @@ onBeforeUnmount(() => {
   bottom: 2.5px;
   left: 0;
   border-radius: var(--radius-pill);
-  background-color: var(--glass-bg-elevated);
-  background-image: var(--glass-sheen);
-  border: 1px solid var(--glass-border);
+  background-color: var(--glass-capsule-bg);
+  background-image: var(--glass-capsule-sheen);
+  border: var(--glass-capsule-border-width, 1px) solid var(--glass-capsule-border);
   box-shadow:
-    inset 0 1px 0 var(--glass-highlight),
+    inset 0 0 0 var(--glass-capsule-border-width, 1px) var(--glass-capsule-rim),
+    inset 0 1px 0 var(--glass-capsule-highlight),
     0 2px 6px rgba(0, 0, 0, 0.09);
   pointer-events: none;
   will-change: transform, width;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .spring-seg-thumb {
+    background-image: none;
+    background-color: var(--glass-capsule-solid, var(--bg-elevated));
+    border-color: var(--border-control);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.09);
+  }
 }
 
 .spring-seg-item {
@@ -294,7 +304,7 @@ onBeforeUnmount(() => {
   height: 26px;
   padding: 0 10px;
   border-radius: var(--radius-pill);
-  font-size: 12px;
+  font-size: var(--font-size-body, 13px);
   font-weight: 500;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -305,7 +315,7 @@ onBeforeUnmount(() => {
 .spring-seg.is-sm .spring-seg-item {
   height: 23px;
   padding: 0 8px;
-  font-size: 11.5px;
+  font-size: var(--font-size-caption, 11px);
   gap: 3px;
 }
 
@@ -338,22 +348,13 @@ onBeforeUnmount(() => {
 }
 
 .spring-seg-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-badge);
-  color: var(--text-secondary);
-  font-size: 10px;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption, 11px);
   line-height: 1;
   font-weight: 600;
 }
 
 .spring-seg-item.is-active .spring-seg-count {
-  background: var(--accent-soft);
   color: var(--accent);
 }
 </style>

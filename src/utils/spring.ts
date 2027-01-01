@@ -1,8 +1,15 @@
+import {
+  GENERATED_SPRINGS,
+  type GeneratedSpringPresetName,
+} from '../styles/generated-tokens'
+
 export interface SpringParams {
   stiffness: number
   damping: number
   mass?: number
 }
+
+export type SpringPresetName = GeneratedSpringPresetName
 
 export interface SpringState {
   value: number
@@ -40,6 +47,34 @@ export function springFromDurationBounce(duration: number, bounce: number): Spri
 }
 
 /**
+ * 全仓唯一三档物理弹簧预设，直接绑定单一事实源 `GENERATED_SPRINGS`：
+ * - `snappy`：按钮按压回弹、开关切换、轻抖恢复（duration 0.22 / bounce 0.10）
+ * - `gentle`：分段胶囊滑块、标签 FLIP 指示器、目录树展开/折叠（duration 0.35 / bounce 0.14）
+ * - `bouncy`：灵动岛形态伸展、成功对勾弹出、拖放回弹（duration 0.42 / bounce 0.22）
+ */
+export const SPRING_PRESETS: Readonly<Record<SpringPresetName, Readonly<SpringParams>>> = {
+  snappy: {
+    stiffness: GENERATED_SPRINGS.snappy.stiffness,
+    damping: GENERATED_SPRINGS.snappy.damping,
+    mass: GENERATED_SPRINGS.snappy.mass,
+  },
+  gentle: {
+    stiffness: GENERATED_SPRINGS.gentle.stiffness,
+    damping: GENERATED_SPRINGS.gentle.damping,
+    mass: GENERATED_SPRINGS.gentle.mass,
+  },
+  bouncy: {
+    stiffness: GENERATED_SPRINGS.bouncy.stiffness,
+    damping: GENERATED_SPRINGS.bouncy.damping,
+    mass: GENERATED_SPRINGS.bouncy.mass,
+  },
+}
+
+export function getSpringPreset(name: SpringPresetName): SpringParams {
+  return SPRING_PRESETS[name]
+}
+
+/**
  * 阻尼谐振子步进函数（引擎与 DOM 解耦）：
  * - 完整继承当前速度 state.velocity，中途更换 target 绝不清零速度，自然掉头；
  * - 对异常大帧间隔 dt 做上限钳制（防切后台回前台数值爆掉）；
@@ -61,7 +96,9 @@ export function stepSpring(
 
   const mass = Number.isFinite(params.mass) && (params.mass ?? 1) > 0 ? (params.mass ?? 1) : 1
   const stiffness =
-    Number.isFinite(params.stiffness) && params.stiffness > 0 ? params.stiffness : 300
+    Number.isFinite(params.stiffness) && params.stiffness > 0
+      ? params.stiffness
+      : SPRING_PRESETS.gentle.stiffness
   const minSafeDamping = 2 * Math.sqrt(stiffness * mass) * 0.05
   const damping =
     Number.isFinite(params.damping) && params.damping > 0

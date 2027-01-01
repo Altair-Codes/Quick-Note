@@ -187,11 +187,10 @@ watch(
     effectiveDark,
     activePreset,
     () => settingsStore.isMac,
+    () => settingsStore.reducedTransparency,
     () => settingsStore.settings.customTheme,
   ],
   () => {
-    document.documentElement.dataset.theme = effectiveDark.value ? 'dark' : 'light'
-    document.documentElement.dataset.preset = activePreset.value
     document.documentElement.dataset.platform = settingsStore.isMac ? 'macos' : 'windows'
     settingsStore.applyCustomThemeCss(effectiveDark.value)
     syncMonacoTheme(effectiveDark.value, activePreset.value, settingsStore.settings.customTheme)
@@ -1859,6 +1858,11 @@ onBeforeUnmount(() => {
         :class="['layout-' + docsStore.layoutMode, { 'with-floating-sidebar': sidebarVisible }]"
       >
         <div
+          class="canvas-depth-veil"
+          :class="{ visible: sidebarVisible }"
+          aria-hidden="true"
+        />
+        <div
           v-for="slot in visibleSlots"
           :key="slot"
           class="pane-cell"
@@ -1917,6 +1921,7 @@ onBeforeUnmount(() => {
                 v-if="shouldShowMarkdownPreview(slot, docsStore.getDocForPane(slot))"
                 :ref="(el) => setPreviewRef(slot, el)"
                 :doc-id="docsStore.getDocForPane(slot)!.docId"
+                :bound-path="docsStore.getDocForPane(slot)!.boundPath"
                 :content="docsStore.getDocForPane(slot)!.content"
                 :title="docsStore.getDocForPane(slot)!.title"
                 :mode="
@@ -1940,7 +1945,10 @@ onBeforeUnmount(() => {
 
     <StatusBar v-if="!uiStore.distractionFree" />
 
-    <DynamicIslandToast :toast="docsStore.toastMessage" />
+    <DynamicIslandToast
+      :toast="docsStore.toastMessage"
+      :saving="activeDoc?.saveStatus === 'saving'"
+    />
 
     <PeekAndIncrementalOverlay />
     <CommandPalette />
@@ -1956,7 +1964,8 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--bg-canvas);
+  background-color: var(--bg-canvas);
+  background-image: var(--workspace-backdrop);
 }
 
 .workspace-body {
@@ -1965,10 +1974,11 @@ onBeforeUnmount(() => {
   display: flex;
   overflow: hidden;
   position: relative;
-  background: var(--workspace-backdrop, var(--bg-canvas));
+  background-color: transparent;
 }
 
 .editors-area {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -1977,15 +1987,37 @@ onBeforeUnmount(() => {
   gap: 1px;
   background: var(--border-hairline);
   transition:
-    margin 220ms var(--ease-apple-out),
-    border-radius 220ms var(--ease-apple-out);
+    margin 260ms var(--ease-apple-out),
+    border-radius 260ms var(--ease-apple-out),
+    box-shadow 260ms var(--ease-apple-out),
+    border-color 260ms var(--ease-apple-out);
 }
 
 .editors-area.with-floating-sidebar {
   margin: 8px;
   border-radius: var(--radius-shell, 14px);
-  border: 1px solid var(--border-hairline);
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.04);
+  border: 1px solid var(--border-control);
+  box-shadow: var(--canvas-floating-shadow, 0 4px 20px rgba(0, 0, 0, 0.06));
+}
+
+/* 悬浮侧栏展开时为主画布叠加轻微景深层（不改动 Monaco 容器 transform 以保护光标命中精度） */
+.canvas-depth-veil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  opacity: 0;
+  background: linear-gradient(
+    90deg,
+    var(--canvas-depth-edge, rgba(15, 23, 42, 0.045)) 0%,
+    rgba(15, 23, 42, 0.012) 22%,
+    transparent 52%
+  );
+  transition: opacity 280ms var(--ease-apple-out);
+}
+
+.canvas-depth-veil.visible {
+  opacity: 1;
 }
 
 .pane-content-row {
@@ -2109,6 +2141,8 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .editors-area,
+  .canvas-depth-veil,
   .exit-zen-pill {
     transition: none;
   }

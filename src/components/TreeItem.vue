@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import Icon from './Icon.vue'
+import SpringCollapse from './SpringCollapse.vue'
 import { useWorkspaceStore } from '../stores/workspace'
 import { useDocumentsStore } from '../stores/documents'
 import { fileBadgeSpec } from '../editor/languages'
@@ -40,7 +41,7 @@ async function onClick(): Promise<void> {
 </script>
 
 <template>
-  <div>
+  <div class="tree-node">
     <button
       class="tree-row"
       :class="{ selected: isSelected }"
@@ -49,8 +50,8 @@ async function onClick(): Promise<void> {
       @click="onClick"
       @contextmenu.prevent.stop="emit('context', { event: $event, entry })"
     >
-      <span class="tree-chevron">
-        <Icon v-if="entry.isDir" :name="isExpanded ? 'chevron-down' : 'chevron-right'" :size="11" />
+      <span class="tree-chevron" :class="{ expanded: isExpanded }">
+        <Icon v-if="entry.isDir" name="chevron-right" :size="11" />
       </span>
       <span v-if="entry.isDir" class="tree-folder-icon">
         <Icon :name="isExpanded ? 'folder-open' : 'folder'" :size="14" />
@@ -58,7 +59,7 @@ async function onClick(): Promise<void> {
       <span
         v-else-if="fileBadgeSpec(entry.name).text"
         class="tree-badge"
-        :style="{ color: fileBadgeSpec(entry.name).color }"
+        :style="{ color: isSelected ? 'var(--accent)' : fileBadgeSpec(entry.name).color }"
       >
         {{ fileBadgeSpec(entry.name).text }}
       </span>
@@ -69,20 +70,23 @@ async function onClick(): Promise<void> {
       <span v-if="gitStatus" class="git-badge tabular-nums" :class="'git-' + gitStatus">{{ gitStatus }}</span>
     </button>
 
-    <div v-if="entry.isDir && isExpanded">
-      <TreeItem
-        v-for="child in children"
-        :key="child.path"
-        :entry="child"
-        :depth="depth + 1"
-        @context="emit('context', $event)"
-      />
-    </div>
+    <SpringCollapse>
+      <div v-if="entry.isDir && isExpanded" class="tree-children">
+        <TreeItem
+          v-for="child in children"
+          :key="child.path"
+          :entry="child"
+          :depth="depth + 1"
+          @context="emit('context', $event)"
+        />
+      </div>
+    </SpringCollapse>
   </div>
 </template>
 
 <style scoped>
 .tree-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -90,13 +94,30 @@ async function onClick(): Promise<void> {
   margin: 1px 6px;
   padding: 4px 8px;
   border-radius: var(--radius-item, 8px);
-  font-size: 12.5px;
+  font-size: var(--font-size-body, 13px);
   color: var(--text-primary);
   text-align: left;
   transition:
-    background-color 110ms ease,
-    color 110ms ease,
-    transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+    background-color 120ms ease,
+    color 120ms ease,
+    transform 120ms var(--ease-apple-out);
+}
+
+/* 统一选中态左侧 3px 强调色竖条 */
+.tree-row::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: var(--selection-indicator-width, 3px);
+  border-radius: var(--selection-indicator-radius, 2px);
+  background: var(--selection-indicator, var(--accent));
+  opacity: 0;
+  transform: scaleY(0.4);
+  transition:
+    opacity 140ms var(--ease-apple-out),
+    transform 180ms var(--ease-apple-out);
 }
 
 .tree-row:hover {
@@ -107,18 +128,21 @@ async function onClick(): Promise<void> {
   transform: scale(0.985);
 }
 
+/* 统一侧栏与文件树选中态：强调色 12% 底 + 强调色文字 + 左侧 3px 竖条 */
 .tree-row.selected {
-  background: var(--bg-tree-selected);
+  background: var(--selection-bg, var(--bg-tree-selected));
+  color: var(--selection-fg, var(--accent));
   font-weight: 500;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .tree-row {
-    transition: none;
-  }
-  .tree-row:active {
-    transform: none;
-  }
+.tree-row.selected::before {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.tree-row.selected .tree-chevron,
+.tree-row.selected .tree-file-icon {
+  color: var(--accent);
 }
 
 .tree-chevron {
@@ -128,6 +152,11 @@ async function onClick(): Promise<void> {
   justify-content: center;
   color: var(--text-muted);
   flex-shrink: 0;
+  transition: transform 200ms var(--ease-apple-out), color 120ms ease;
+}
+
+.tree-chevron.expanded {
+  transform: rotate(90deg);
 }
 
 .tree-folder-icon {
@@ -139,7 +168,7 @@ async function onClick(): Promise<void> {
 .tree-badge {
   width: 16px;
   text-align: center;
-  font-size: 9.5px;
+  font-size: var(--font-size-caption, 11px);
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -157,7 +186,7 @@ async function onClick(): Promise<void> {
 }
 
 .git-badge {
-  font-size: 10px;
+  font-size: var(--font-size-caption, 11px);
   font-weight: 700;
   font-family: var(--font-mono);
   margin-left: 4px;
@@ -170,7 +199,7 @@ async function onClick(): Promise<void> {
 
 .git-A,
 .git-\? {
-  color: #2f9e44;
+  color: var(--success);
 }
 
 .git-D,
@@ -180,5 +209,16 @@ async function onClick(): Promise<void> {
 
 .git-R {
   color: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-row,
+  .tree-row::before,
+  .tree-chevron {
+    transition: none;
+  }
+  .tree-row:active {
+    transform: none;
+  }
 }
 </style>

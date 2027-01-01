@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { isMarkdownDocument, renderMarkdownToSafeHtml } from '../markdown'
+import {
+  extractMarkdownRelativeImagePaths,
+  isMarkdownDocument,
+  renderMarkdownToSafeHtml,
+  resolveSafeRelativeImagePath,
+} from '../markdown'
 
 describe('离线安全 Markdown 渲染引擎', () => {
   it('准确识别 Markdown 语言与文件扩展名', () => {
@@ -94,5 +99,49 @@ describe('离线安全 Markdown 渲染引擎', () => {
     expect(html).toContain('class="md-blocked-link"')
     expect(html).toContain('href="https://example.com/docs"')
     expect(html).toContain('rel="noopener noreferrer"')
+  })
+
+  it('安全解析并渲染文档同目录相对路径图片，同时拒绝父级穿越与外链渲染', () => {
+    expect(resolveSafeRelativeImagePath('assets/paste-20270101-120000.png')).toBe(
+      'assets/paste-20270101-120000.png',
+    )
+    expect(resolveSafeRelativeImagePath('./assets/demo%201.png')).toBe('assets/demo 1.png')
+    expect(resolveSafeRelativeImagePath('../secret.png')).toBeNull()
+    expect(resolveSafeRelativeImagePath('/etc/passwd')).toBeNull()
+    expect(resolveSafeRelativeImagePath('https://example.com/a.png')).toBeNull()
+    expect(resolveSafeRelativeImagePath('file:///Users/a/b.png')).toBeNull()
+    expect(resolveSafeRelativeImagePath('assets/%2e%2e/escape.png')).toBeNull()
+
+    const md = [
+      '![截图](assets/paste-20270101-120000.png)',
+      '![](assets/sub/pic.webp)',
+      '![越界](../outside.png)',
+      '![外链](https://example.com/tracker.png)',
+      '```md',
+      '![代码块内](assets/ignored.png)',
+      '```',
+      '`![行内代码](assets/inline-ignored.png)`',
+    ].join('\n\n')
+
+    expect(extractMarkdownRelativeImagePaths(md)).toEqual([
+      'assets/paste-20270101-120000.png',
+      'assets/sub/pic.webp',
+    ])
+
+    const html = renderMarkdownToSafeHtml(md, {
+      resolvedLocalImages: {
+        'assets/paste-20270101-120000.png': 'blob:https://asset.localhost/mock-1',
+        // 即便误传非 blob 协议也绝不能注入进 <img src>
+        'assets/sub/pic.webp': 'javascript:alert(1)',
+      },
+    })
+
+    expect(html).toContain('<figure class="md-image-figure" data-relative-src="assets/paste-20270101-120000.png">')
+    expect(html).toContain('<img class="md-local-image" src="blob:https://asset.localhost/mock-1" alt="截图"')
+    expect(html).toContain('<figcaption class="md-image-caption">截图</figcaption>')
+    // 未命中或非 blob 的图片退回安全占位胶囊，外链不渲染 <img> 且不发出网络请求
+    expect(html).not.toMatch(/<img[^>]+src="javascript:/i)
+    expect(html).not.toMatch(/<img[^>]+src="https:\/\/example\.com\/tracker\.png"/i)
+    expect(html).toContain('data-src="https://example.com/tracker.png"')
   })
 })

@@ -3,7 +3,12 @@ import { computed, ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { ipc } from '../ipc/bridge'
 import { isPlainTextLanguage } from '../editor/languages'
-import { DEFAULT_THEME_PRESET_ID, isValidThemePresetId } from '../styles/themes'
+import {
+  DEFAULT_THEME_PRESET_ID,
+  applyThemeToDocument,
+  isValidThemePresetId,
+  prefersReducedTransparency,
+} from '../styles/themes'
 import type {
   AppEnvironmentInfo,
   AppSettings,
@@ -78,7 +83,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const env = ref<AppEnvironmentInfo>({
     appName: 'QuickNote',
     displayNameZh: '快捷笔记',
-    version: '0.1.11',
+    version: '0.2.0',
     platform: navigator.platform.toLowerCase().includes('mac') ? 'macos' : 'windows',
     fileManagerName: navigator.platform.toLowerCase().includes('mac') ? 'Finder' : '资源管理器',
     documentsDir: '',
@@ -92,6 +97,7 @@ export const useSettingsStore = defineStore('settings', () => {
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
       : false,
   )
+  const reducedTransparency = ref<boolean>(prefersReducedTransparency())
   const loaded = ref(false)
   let unlistenSettings: UnlistenFn | null = null
 
@@ -126,33 +132,12 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   function applyCustomThemeCss(isDark: boolean): void {
-    const rootStyle = document.documentElement.style
-    const ct = settings.value.customTheme
-    if (!ct) return
-
-    if (ct.accent && /^#[0-9a-fA-F]{6}$/.test(ct.accent)) {
-      rootStyle.setProperty('--accent', ct.accent)
-      rootStyle.setProperty('--accent-hover', ct.accent)
-      rootStyle.setProperty('--accent-soft', `${ct.accent}28`)
-    } else {
-      rootStyle.removeProperty('--accent')
-      rootStyle.removeProperty('--accent-hover')
-      rootStyle.removeProperty('--accent-soft')
-    }
-
-    const canvas = isDark ? ct.darkCanvas : ct.lightCanvas
-    if (canvas && /^#[0-9a-fA-F]{6}$/.test(canvas)) {
-      rootStyle.setProperty('--bg-canvas', canvas)
-    } else {
-      rootStyle.removeProperty('--bg-canvas')
-    }
-
-    const text = isDark ? ct.darkText : ct.lightText
-    if (text && /^#[0-9a-fA-F]{6}$/.test(text)) {
-      rootStyle.setProperty('--text-primary', text)
-    } else {
-      rootStyle.removeProperty('--text-primary')
-    }
+    applyThemeToDocument(
+      settings.value.appearance.themePreset,
+      isDark,
+      settings.value.customTheme,
+      reducedTransparency.value,
+    )
   }
 
   function resolveViewOptionsForLanguage(languageId: string) {
@@ -202,6 +187,12 @@ export const useSettingsStore = defineStore('settings', () => {
       systemDark.value = mq.matches
       mq.addEventListener('change', (ev) => {
         systemDark.value = ev.matches
+      })
+
+      const rtMq = window.matchMedia('(prefers-reduced-transparency: reduce)')
+      reducedTransparency.value = rtMq.matches
+      rtMq.addEventListener('change', (ev) => {
+        reducedTransparency.value = ev.matches
       })
     }
 
@@ -308,6 +299,7 @@ export const useSettingsStore = defineStore('settings', () => {
     env,
     settings,
     systemDark,
+    reducedTransparency,
     loaded,
     isMac,
     effectiveDefaultSaveDir,

@@ -485,6 +485,7 @@ onBeforeUnmount(() => {
 
 .md-preview-body :deep(th) {
   font-weight: 600;
+  white-space: nowrap;
   background: var(--bg-hover);
   color: var(--text-primary);
 }

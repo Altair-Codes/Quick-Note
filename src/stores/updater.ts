@@ -7,7 +7,7 @@ import type { UpdateStateSnapshot } from '../types/models'
 function createInitialUpdateState(): UpdateStateSnapshot {
   return {
     phase: 'idle',
-    currentVersion: '0.1.9',
+    currentVersion: '0.1.10',
     currentPlatform: navigator.platform.toLowerCase().includes('mac') ? 'macos' : 'windows',
     currentArch: '',
     manifestUrl:

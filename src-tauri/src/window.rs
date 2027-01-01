@@ -13,14 +13,18 @@ pub fn configure_main_window<R: Runtime>(window: &WebviewWindow<R>) {
     #[cfg(target_os = "windows")]
     {
         let _ = window.set_decorations(false);
+        if !window.is_maximized().unwrap_or(false) {
+            let _ = window.maximize();
+        }
     }
     #[cfg(not(target_os = "windows"))]
     {
+        // macOS 由 tauri.conf.json 的 maximized: true 在建窗阶段单次触发最大化，避免重复 zoom 还原
         let _ = window;
     }
 }
 
-/// 新建独立编辑窗口（P2 多窗口支持，双端一致外观，关闭时不退出主进程）。
+/// 新建独立编辑窗口（P2 多窗口支持，双端一致外观，默认最大化铺满桌面，关闭时不退出主进程）。
 pub fn open_new_editor_window<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     let seq = NEXT_WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
     let label = format!("main-{seq}");
@@ -28,9 +32,10 @@ pub fn open_new_editor_window<R: Runtime>(app: &AppHandle<R>) -> Result<String, 
 
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
         .title("QuickNote")
-        .inner_size(1080.0, 720.0)
+        .inner_size(1120.0, 760.0)
         .min_inner_size(560.0, 400.0)
         .center()
+        .maximized(true)
         .resizable(true);
 
     #[cfg(target_os = "macos")]

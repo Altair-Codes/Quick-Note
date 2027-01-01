@@ -17,7 +17,7 @@ import PeekAndIncrementalOverlay from './components/PeekAndIncrementalOverlay.vu
 import { useSettingsStore } from './stores/settings'
 import { useDocumentsStore } from './stores/documents'
 import { useWorkspaceStore } from './stores/workspace'
-import { useUiStore } from './stores/ui'
+import { useUiStore, type MarkdownPreviewMode } from './stores/ui'
 import { useUpdaterStore } from './stores/updater'
 import { useCompanionStore } from './stores/companion'
 import { ipc, parseIpcError } from './ipc/bridge'
@@ -88,15 +88,30 @@ const activePreset = computed<ThemePresetId>(
 
 const sidebarVisible = computed(() => uiStore.sidebarOpen && !uiStore.distractionFree)
 
+function getPaneMarkdownPreviewMode(paneDoc: EditorDocument | null): MarkdownPreviewMode {
+  if (!paneDoc) return 'off'
+  return uiStore.getMarkdownPreviewMode(paneDoc.docId)
+}
+
 function shouldShowMarkdownPreview(slot: PaneSlot, paneDoc: EditorDocument | null): boolean {
-  if (uiStore.markdownPreviewMode === 'off' || !paneDoc || paneDoc.isLargeFilePreview) {
+  if (!paneDoc || paneDoc.isLargeFilePreview) {
     return false
   }
   if (!isMarkdownDocument(paneDoc.languageId, paneDoc.title)) {
     return false
   }
+  if (getPaneMarkdownPreviewMode(paneDoc) === 'off') {
+    return false
+  }
   return docsStore.layoutMode === 'single' || docsStore.focusedPaneSlot === slot
 }
+
+watch(
+  () => docsStore.docs.map((d) => d.docId),
+  (ids) => {
+    uiStore.pruneMarkdownPreviewOverrides(ids)
+  },
+)
 
 function setPaneRef(slot: PaneSlot, el: unknown): void {
   paneRefs.value[slot] = (el as InstanceType<typeof EditorPane> | null) ?? null
@@ -1223,7 +1238,7 @@ function setupCommandRegistry(): void {
           docsStore.showToast('当前文档不是 Markdown，请打开 .md 文件或切换语法为 Markdown 后再预览')
           return
         }
-        uiStore.toggleMarkdownPreview()
+        uiStore.toggleMarkdownPreview(doc.docId)
       },
     },
     {
@@ -1817,14 +1832,14 @@ onBeforeUnmount(() => {
               :class="{
                 'md-split':
                   shouldShowMarkdownPreview(slot, docsStore.getDocForPane(slot)) &&
-                  uiStore.markdownPreviewMode === 'split',
+                  getPaneMarkdownPreviewMode(docsStore.getDocForPane(slot)) === 'split',
               }"
             >
               <EditorPane
                 v-show="
                   !(
                     shouldShowMarkdownPreview(slot, docsStore.getDocForPane(slot)) &&
-                    uiStore.markdownPreviewMode === 'preview'
+                    getPaneMarkdownPreviewMode(docsStore.getDocForPane(slot)) === 'preview'
                   )
                 "
                 :ref="(el) => setPaneRef(slot, el)"
@@ -1835,9 +1850,15 @@ onBeforeUnmount(() => {
                 v-if="shouldShowMarkdownPreview(slot, docsStore.getDocForPane(slot))"
                 :content="docsStore.getDocForPane(slot)!.content"
                 :title="docsStore.getDocForPane(slot)!.title"
-                :mode="uiStore.markdownPreviewMode === 'preview' ? 'preview' : 'split'"
-                @update:mode="(m) => uiStore.setMarkdownPreviewMode(m)"
-                @close="uiStore.setMarkdownPreviewMode('off')"
+                :mode="
+                  getPaneMarkdownPreviewMode(docsStore.getDocForPane(slot)) === 'preview'
+                    ? 'preview'
+                    : 'split'
+                "
+                @update:mode="
+                  (m) => uiStore.setMarkdownPreviewMode(m, docsStore.getDocForPane(slot)?.docId)
+                "
+                @close="uiStore.setMarkdownPreviewMode('off', docsStore.getDocForPane(slot)?.docId)"
               />
             </div>
           </template>

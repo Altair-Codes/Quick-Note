@@ -420,7 +420,9 @@ async function winClose(): Promise<void> {
         <button
           v-if="isActiveDocMarkdown"
           class="icon-btn capsule-btn md-preview-btn"
-          :class="{ active: uiStore.markdownPreviewMode !== 'off' }"
+          :class="{
+            active: activeDoc ? uiStore.getMarkdownPreviewMode(activeDoc.docId) !== 'off' : false,
+          }"
           :title="shortcutFor('view.toggleMarkdownPreview') ? `切换 Markdown 实时预览 (${shortcutFor('view.toggleMarkdownPreview')})` : '切换 Markdown 实时预览'"
           aria-label="切换 Markdown 实时预览"
           @click.stop="executeCommand('view.toggleMarkdownPreview')"

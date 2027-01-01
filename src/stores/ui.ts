@@ -104,7 +104,9 @@ export interface HunkInspectState {
 export const useUiStore = defineStore('ui', () => {
   const sidebarOpen = ref(false)
   const sidebarTab = ref<SidebarTab>('files')
-  const markdownPreviewMode = ref<MarkdownPreviewMode>('off')
+  const markdownPreviewMode = ref<MarkdownPreviewMode>('split')
+  /** 按文档记录显式预览模式覆写；未显式覆写的 Markdown 文档默认进入分栏对照（split） */
+  const markdownPreviewOverrides = ref<Record<string, MarkdownPreviewMode>>({})
   const distractionFree = ref(false)
   const paletteMode = ref<PaletteMode>(null)
   const incrementalFindOpen = ref(false)
@@ -151,12 +153,47 @@ export const useUiStore = defineStore('ui', () => {
     sidebarOpen.value = !sidebarOpen.value
   }
 
-  function setMarkdownPreviewMode(mode: MarkdownPreviewMode): void {
-    markdownPreviewMode.value = mode
+  function getMarkdownPreviewMode(docId?: string | null): MarkdownPreviewMode {
+    if (docId && Object.prototype.hasOwnProperty.call(markdownPreviewOverrides.value, docId)) {
+      return markdownPreviewOverrides.value[docId]
+    }
+    if (docId) {
+      return 'split'
+    }
+    return markdownPreviewMode.value
   }
 
-  function toggleMarkdownPreview(): void {
-    markdownPreviewMode.value = markdownPreviewMode.value === 'off' ? 'split' : 'off'
+  function setMarkdownPreviewMode(mode: MarkdownPreviewMode, docId?: string | null): void {
+    markdownPreviewMode.value = mode
+    if (docId) {
+      markdownPreviewOverrides.value = {
+        ...markdownPreviewOverrides.value,
+        [docId]: mode,
+      }
+    }
+  }
+
+  function toggleMarkdownPreview(docId?: string | null): void {
+    const current = getMarkdownPreviewMode(docId)
+    setMarkdownPreviewMode(current === 'off' ? 'split' : 'off', docId)
+  }
+
+  function pruneMarkdownPreviewOverrides(activeDocIds: string[]): void {
+    const keys = Object.keys(markdownPreviewOverrides.value)
+    if (keys.length === 0) return
+    const keep = new Set(activeDocIds)
+    let changed = false
+    const next: Record<string, MarkdownPreviewMode> = {}
+    for (const id of keys) {
+      if (keep.has(id)) {
+        next[id] = markdownPreviewOverrides.value[id]
+      } else {
+        changed = true
+      }
+    }
+    if (changed) {
+      markdownPreviewOverrides.value = next
+    }
   }
 
   function focusOpenSaveSheet(): void {
@@ -173,6 +210,7 @@ export const useUiStore = defineStore('ui', () => {
     sidebarOpen,
     sidebarTab,
     markdownPreviewMode,
+    markdownPreviewOverrides,
     distractionFree,
     paletteMode,
     incrementalFindOpen,
@@ -196,8 +234,10 @@ export const useUiStore = defineStore('ui', () => {
     closePopovers,
     openSidebarTo,
     toggleSidebar,
+    getMarkdownPreviewMode,
     setMarkdownPreviewMode,
     toggleMarkdownPreview,
+    pruneMarkdownPreviewOverrides,
     focusOpenSaveSheet,
     closeSaveSheet,
   }

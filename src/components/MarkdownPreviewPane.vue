@@ -1,11 +1,22 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import Icon from './Icon.vue'
 import SpringSegmentedControl, { type SegmentedOption } from './SpringSegmentedControl.vue'
 import { renderMarkdownToSafeHtml } from '../editor/markdown'
+import {
+  buildAnchorPoints,
+  clampNumber,
+  computeSyncedScrollTop,
+  mapLineToPreviewY,
+  mapPreviewYToLine,
+  type AnchorPoint,
+  type MarkdownScrollSnapshot,
+  type SourceLineAnchor,
+} from '../editor/markdown-scroll-sync'
 
 const props = defineProps<{
+  docId: string
   content: string
   title: string
   mode: 'split' | 'preview'
@@ -14,6 +25,9 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:mode', mode: 'split' | 'preview'): void
   (e: 'close'): void
+  (e: 'scroll-interact'): void
+  (e: 'scroll-sync', snapshot: MarkdownScrollSnapshot): void
+  (e: 'ready'): void
 }>()
 
 const modeOptions: SegmentedOption[] = [
@@ -21,10 +35,132 @@ const modeOptions: SegmentedOption[] = [
   { value: 'preview', label: '仅预览' },
 ]
 
-const renderedHtml = computed(() => renderMarkdownToSafeHtml(props.content))
+const renderedHtml = computed(() =>
+  renderMarkdownToSafeHtml(props.content, { includeSourceLines: true }),
+)
+const totalLines = computed(() => {
+  if (!props.content) return 1
+  return props.content.replace(/\r\n?/g, '\n').split('\n').length
+})
 const isEmpty = computed(() => props.content.trim().length === 0)
 
+const scrollContainerRef = ref<HTMLElement | null>(null)
 const resetTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>()
+let cachedAnchorPoints: AnchorPoint[] | null = null
+let scrollSyncRafId: number | null = null
+let resizeObserver: ResizeObserver | null = null
+
+function invalidateAnchorCache(): void {
+  cachedAnchorPoints = null
+}
+
+function ensureAnchorPoints(): AnchorPoint[] {
+  if (cachedAnchorPoints) return cachedAnchorPoints
+  const scrollEl = scrollContainerRef.value
+  if (!scrollEl) return [{ line: 1, y: 0 }]
+
+  const containerRect = scrollEl.getBoundingClientRect()
+  const baseOffset = scrollEl.scrollTop - containerRect.top
+  const nodes = scrollEl.querySelectorAll<HTMLElement>('[data-source-line]')
+  const anchors: SourceLineAnchor[] = []
+
+  for (const el of nodes) {
+    // 跳过包含更细粒度行号子元素的容器（如 ul / ol / .md-table-wrap / blockquote）
+    if (el.querySelector('[data-source-line]')) continue
+    const startLine = Number(el.dataset.sourceLine)
+    if (!Number.isFinite(startLine) || startLine < 1) continue
+    const endLineRaw = Number(el.dataset.sourceLineEnd)
+    const endLine =
+      Number.isFinite(endLineRaw) && endLineRaw >= startLine ? endLineRaw : startLine
+    const rect = el.getBoundingClientRect()
+    anchors.push({
+      startLine,
+      endLine,
+      top: rect.top + baseOffset,
+      bottom: rect.bottom + baseOffset,
+    })
+  }
+
+  cachedAnchorPoints = buildAnchorPoints(anchors, totalLines.value, scrollEl.scrollHeight)
+  return cachedAnchorPoints
+}
+
+function onUserInteract(): void {
+  emit('scroll-interact')
+}
+
+function onPreviewScroll(): void {
+  if (props.mode !== 'split') return
+  if (scrollSyncRafId !== null) return
+  scrollSyncRafId = requestAnimationFrame(() => {
+    scrollSyncRafId = null
+    const scrollEl = scrollContainerRef.value
+    if (!scrollEl || props.mode !== 'split') return
+    const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight)
+    const atTop = scrollEl.scrollTop <= 1
+    const atBottom = maxScroll > 0 && scrollEl.scrollTop >= maxScroll - 1
+    const progress = maxScroll > 0 ? clampNumber(scrollEl.scrollTop / maxScroll, 0, 1) : 0
+    const focalDocY = scrollEl.scrollTop + progress * scrollEl.clientHeight
+    const focalLine = mapPreviewYToLine(focalDocY, ensureAnchorPoints())
+    emit('scroll-sync', {
+      docId: props.docId,
+      focalLine,
+      progress,
+      atTop,
+      atBottom,
+      totalLines: totalLines.value,
+    })
+  })
+}
+
+function syncToSnapshot(snapshot: MarkdownScrollSnapshot): void {
+  if (snapshot.docId !== props.docId) return
+  const scrollEl = scrollContainerRef.value
+  if (!scrollEl) return
+  const maxScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight)
+  const targetDocY = mapLineToPreviewY(snapshot.focalLine, ensureAnchorPoints())
+  const targetTop = computeSyncedScrollTop({
+    atTop: snapshot.atTop,
+    atBottom: snapshot.atBottom,
+    progress: snapshot.progress,
+    targetDocY,
+    targetViewportHeight: scrollEl.clientHeight,
+    targetMaxScroll: maxScroll,
+  })
+  if (Math.abs(scrollEl.scrollTop - targetTop) >= 0.5) {
+    scrollEl.scrollTop = targetTop
+  }
+}
+
+watch(
+  [renderedHtml, () => props.docId, () => props.mode],
+  async ([, nextDocId, nextMode], [, prevDocId, prevMode]) => {
+    invalidateAnchorCache()
+    if (nextMode === 'split' && (nextDocId !== prevDocId || prevMode !== 'split')) {
+      await nextTick()
+      requestAnimationFrame(() => {
+        invalidateAnchorCache()
+        emit('ready')
+      })
+    }
+  },
+)
+
+onMounted(async () => {
+  if (typeof ResizeObserver !== 'undefined' && scrollContainerRef.value) {
+    resizeObserver = new ResizeObserver(() => {
+      invalidateAnchorCache()
+    })
+    resizeObserver.observe(scrollContainerRef.value)
+  }
+  await nextTick()
+  if (props.mode === 'split') {
+    requestAnimationFrame(() => {
+      invalidateAnchorCache()
+      emit('ready')
+    })
+  }
+})
 
 function onModeChange(next: string): void {
   if (next === 'split' || next === 'preview') {
@@ -89,10 +225,23 @@ async function handleBodyClick(ev: MouseEvent): Promise<void> {
 }
 
 onBeforeUnmount(() => {
+  if (scrollSyncRafId !== null) {
+    cancelAnimationFrame(scrollSyncRafId)
+    scrollSyncRafId = null
+  }
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  }
   for (const timer of resetTimers.values()) {
     clearTimeout(timer)
   }
   resetTimers.clear()
+})
+
+defineExpose({
+  syncToSnapshot,
+  invalidateAnchorCache,
 })
 </script>
 
@@ -124,7 +273,17 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="md-preview-scroll" @click="handleBodyClick">
+    <div
+      ref="scrollContainerRef"
+      class="md-preview-scroll"
+      tabindex="-1"
+      @click="handleBodyClick"
+      @wheel.passive="onUserInteract"
+      @pointerdown.passive="onUserInteract"
+      @touchstart.passive="onUserInteract"
+      @keydown.passive="onUserInteract"
+      @scroll.passive="onPreviewScroll"
+    >
       <div v-if="isEmpty" class="md-preview-empty">
         <Icon name="preview" :size="22" class="md-empty-icon" />
         <p class="md-empty-title">暂无预览内容</p>
@@ -213,6 +372,7 @@ onBeforeUnmount(() => {
   overflow: auto;
   user-select: text;
   -webkit-user-select: text;
+  outline: none;
 }
 
 .md-preview-empty {

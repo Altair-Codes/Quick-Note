@@ -187,7 +187,19 @@ function isBlockStarter(lines: string[], idx: number): boolean {
   return false
 }
 
-function renderBlocks(lines: string[]): string {
+export interface MarkdownRenderOptions {
+  /** 是否注入 1-based 源码行号（data-source-line / data-source-line-end），供分栏预览双向精确滚动同步使用 */
+  includeSourceLines?: boolean
+}
+
+function sourceLineAttrs(startLine: number, endLine: number, enabled: boolean): string {
+  if (!enabled) return ''
+  const s = Math.max(1, Math.floor(startLine))
+  const e = Math.max(s, Math.floor(endLine))
+  return ` data-source-line="${s}" data-source-line-end="${e}"`
+}
+
+function renderBlocks(lines: string[], baseLine = 1, includeSourceLines = false): string {
   const html: string[] = []
   let i = 0
 
@@ -203,6 +215,7 @@ function renderBlocks(lines: string[]): string {
     // 1. 围栏代码块
     const fenceMatch = line.match(FENCE_OPEN_RE)
     if (fenceMatch) {
+      const startLine = baseLine + i
       const markerChar = fenceMatch[1][0]
       const markerLen = fenceMatch[1].length
       const langRaw = fenceMatch[2].trim().split(/\s+/)[0] ?? ''
@@ -218,14 +231,16 @@ function renderBlocks(lines: string[]): string {
       if (i < lines.length && closeRe.test(lines[i])) {
         i++
       }
+      const endLine = baseLine + i - 1
 
       const rawCode = codeLines.join('\n')
       const escapedCode = escapeHtml(rawCode)
       const langLabel = langSafe ? escapeHtml(langSafe) : 'text'
       const langClass = langSafe ? ` class="language-${escapeHtml(langSafe.toLowerCase())}"` : ''
+      const lineAttr = sourceLineAttrs(startLine, endLine, includeSourceLines)
 
       html.push(
-        `<div class="md-code-block">` +
+        `<div class="md-code-block"${lineAttr}>` +
           `<div class="md-code-header">` +
           `<span class="md-code-lang">${langLabel}</span>` +
           `<button type="button" class="md-code-copy" data-code="${escapedCode}">复制</button>` +
@@ -239,22 +254,27 @@ function renderBlocks(lines: string[]): string {
     // 2. 标题 H1 - H6
     const headingMatch = line.match(HEADING_RE)
     if (headingMatch) {
+      const startLine = baseLine + i
       const level = headingMatch[1].length
       const content = renderInline((headingMatch[2] ?? '').trim())
-      html.push(`<h${level}>${content}</h${level}>`)
+      const lineAttr = sourceLineAttrs(startLine, startLine, includeSourceLines)
+      html.push(`<h${level}${lineAttr}>${content}</h${level}>`)
       i++
       continue
     }
 
     // 3. 分割线
     if (HR_RE.test(line)) {
-      html.push('<hr />')
+      const startLine = baseLine + i
+      const lineAttr = sourceLineAttrs(startLine, startLine, includeSourceLines)
+      html.push(`<hr${lineAttr} />`)
       i++
       continue
     }
 
     // 4. 引用块（支持连续多行与嵌套块语法）
     if (BLOCKQUOTE_RE.test(line)) {
+      const startLine = baseLine + i
       const quoteLines: string[] = []
       while (i < lines.length) {
         const m = lines[i].match(BLOCKQUOTE_RE)
@@ -262,22 +282,28 @@ function renderBlocks(lines: string[]): string {
         quoteLines.push(m[1])
         i++
       }
-      html.push(`<blockquote>${renderBlocks(quoteLines)}</blockquote>`)
+      const endLine = baseLine + i - 1
+      const lineAttr = sourceLineAttrs(startLine, endLine, includeSourceLines)
+      html.push(
+        `<blockquote${lineAttr}>${renderBlocks(quoteLines, startLine, includeSourceLines)}</blockquote>`,
+      )
       continue
     }
 
     // 5. GFM 表格
     if (isTableStart(lines, i)) {
+      const startLine = baseLine + i
       const headers = splitTableRow(lines[i])
       const aligns = parseTableAlignments(lines[i + 1])
       i += 2
 
-      const bodyRows: string[][] = []
+      const bodyRows: Array<{ cells: string[]; sourceLine: number }> = []
       while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
         if (FENCE_OPEN_RE.test(lines[i])) break
-        bodyRows.push(splitTableRow(lines[i]))
+        bodyRows.push({ cells: splitTableRow(lines[i]), sourceLine: baseLine + i })
         i++
       }
+      const endLine = baseLine + i - 1
 
       const thHtml = headers
         .map((cell, colIdx) => {
@@ -288,32 +314,37 @@ function renderBlocks(lines: string[]): string {
         .join('')
 
       const trHtml = bodyRows
-        .map((row) => {
+        .map(({ cells, sourceLine }) => {
           const tds = headers
             .map((_, colIdx) => {
               const align = aligns[colIdx]
               const styleAttr = align ? ` style="text-align:${align}"` : ''
-              return `<td${styleAttr}>${renderInline(row[colIdx] ?? '')}</td>`
+              return `<td${styleAttr}>${renderInline(cells[colIdx] ?? '')}</td>`
             })
             .join('')
-          return `<tr>${tds}</tr>`
+          return `<tr${sourceLineAttrs(sourceLine, sourceLine, includeSourceLines)}>${tds}</tr>`
         })
         .join('')
 
+      const wrapAttr = sourceLineAttrs(startLine, endLine, includeSourceLines)
+      const headRowAttr = sourceLineAttrs(startLine, startLine + 1, includeSourceLines)
       html.push(
-        `<div class="md-table-wrap"><table><thead><tr>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`,
+        `<div class="md-table-wrap"${wrapAttr}><table><thead><tr${headRowAttr}>${thHtml}</tr></thead><tbody>${trHtml}</tbody></table></div>`,
       )
       continue
     }
 
     // 6. 无序 / 任务列表
     if (UL_ITEM_RE.test(line)) {
+      const startLine = baseLine + i
       const items: string[] = []
       let hasTaskItem = false
 
       while (i < lines.length) {
         const m = lines[i].match(UL_ITEM_RE)
         if (!m) break
+        const itemLine = baseLine + i
+        const itemAttr = sourceLineAttrs(itemLine, itemLine, includeSourceLines)
         const itemText = m[2].trim()
         const taskMatch = itemText.match(TASK_PREFIX_RE)
         if (taskMatch) {
@@ -321,44 +352,54 @@ function renderBlocks(lines: string[]): string {
           const checked = taskMatch[1].toLowerCase() === 'x'
           const body = renderInline(taskMatch[2])
           items.push(
-            `<li class="md-task-item${checked ? ' is-checked' : ''}">` +
+            `<li class="md-task-item${checked ? ' is-checked' : ''}"${itemAttr}>` +
               `<input type="checkbox" disabled${checked ? ' checked' : ''} />` +
               `<span>${body}</span>` +
               `</li>`,
           )
         } else {
-          items.push(`<li>${renderInline(itemText)}</li>`)
+          items.push(`<li${itemAttr}>${renderInline(itemText)}</li>`)
         }
         i++
       }
+      const endLine = baseLine + i - 1
 
       const cls = hasTaskItem ? ' class="md-task-list"' : ''
-      html.push(`<ul${cls}>${items.join('')}</ul>`)
+      const listAttr = sourceLineAttrs(startLine, endLine, includeSourceLines)
+      html.push(`<ul${cls}${listAttr}>${items.join('')}</ul>`)
       continue
     }
 
     // 7. 有序列表
     if (OL_ITEM_RE.test(line)) {
+      const startLine = baseLine + i
       const items: string[] = []
       while (i < lines.length) {
         const m = lines[i].match(OL_ITEM_RE)
         if (!m) break
-        items.push(`<li>${renderInline(m[2].trim())}</li>`)
+        const itemLine = baseLine + i
+        const itemAttr = sourceLineAttrs(itemLine, itemLine, includeSourceLines)
+        items.push(`<li${itemAttr}>${renderInline(m[2].trim())}</li>`)
         i++
       }
-      html.push(`<ol>${items.join('')}</ol>`)
+      const endLine = baseLine + i - 1
+      const listAttr = sourceLineAttrs(startLine, endLine, includeSourceLines)
+      html.push(`<ol${listAttr}>${items.join('')}</ol>`)
       continue
     }
 
     // 8. 普通段落
+    const startLine = baseLine + i
     const paraLines: string[] = [line.trim()]
     i++
     while (i < lines.length && !isBlockStarter(lines, i)) {
       paraLines.push(lines[i].trim())
       i++
     }
+    const endLine = baseLine + i - 1
     const paraHtml = paraLines.map((pl) => renderInline(pl)).join('<br />')
-    html.push(`<p>${paraHtml}</p>`)
+    const lineAttr = sourceLineAttrs(startLine, endLine, includeSourceLines)
+    html.push(`<p${lineAttr}>${paraHtml}</p>`)
   }
 
   return html.join('\n')
@@ -368,8 +409,11 @@ function renderBlocks(lines: string[]): string {
  * 零外部依赖、离线安全 Markdown 渲染器：
  * 先严格转义 HTML，禁用危险链接协议，支持 GFM 常用语法与代码块复制结构。
  */
-export function renderMarkdownToSafeHtml(markdown: string): string {
+export function renderMarkdownToSafeHtml(
+  markdown: string,
+  options?: MarkdownRenderOptions,
+): string {
   if (!markdown) return ''
   const normalized = markdown.replace(/\r\n?/g, '\n')
-  return renderBlocks(normalized.split('\n'))
+  return renderBlocks(normalized.split('\n'), 1, Boolean(options?.includeSourceLines))
 }

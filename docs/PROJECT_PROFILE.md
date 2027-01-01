@@ -13,7 +13,7 @@
 | 双语显示名 | 简体中文：**快捷笔记** · English：**QuickNote** |
 | Bundle Identifier | `com.altair.quicknote`（自动无损迁移旧目录 `com.quicknote.app` / `com.songh.frostnote`） |
 | 仓库地址 | <https://github.com/Altair-Codes/Quick-Note> |
-| 当前配置版本 | `0.1.10`（`package.json` / `src-tauri/tauri.conf.json` / `Cargo.toml`） |
+| 当前配置版本 | `0.1.11`（`package.json` / `src-tauri/tauri.conf.json` / `Cargo.toml`） |
 | 支持平台与架构 | macOS 13.0+ Universal 2（`arm64` + `x86_64`）；Windows x64（NSIS） |
 | 开源协议 | MIT License |
 | 默认保存目录 | `<Documents>/随手笔记`（首次写入按需创建，修改默认目录不搬迁旧文件） |

@@ -22,11 +22,23 @@ import {
   recordSoftSelection,
 } from '../editor/pro-editing'
 import { runOfflineSpellCheck } from '../editor/snippets-and-spell'
+import {
+  clampNumber,
+  computeSyncedScrollTop,
+  findFractionalLineAtY,
+  resolveYForFractionalLine,
+  type MarkdownScrollSnapshot,
+} from '../editor/markdown-scroll-sync'
 import type { DiffBaseMode, DiffHunk, EditorDocument } from '../types/models'
 
 const props = defineProps<{
   pane: PaneSlot
   doc: EditorDocument
+}>()
+
+const emit = defineEmits<{
+  (e: 'scroll-interact'): void
+  (e: 'scroll-sync', snapshot: MarkdownScrollSnapshot): void
 }>()
 
 const docsStore = useDocumentsStore()
@@ -49,10 +61,97 @@ let diffDecorationIds: string[] = []
 let bookmarkDecorationIds: string[] = []
 let diffTimer: ReturnType<typeof setTimeout> | null = null
 let spellTimer: ReturnType<typeof setTimeout> | null = null
+let scrollSyncRafId: number | null = null
 const disposables: monaco.IDisposable[] = []
 let currentBoundDocId: string | null = null
 let suppressingChange = false
 let lastJumpRecordedLine = 1
+
+const EDITOR_BOTTOM_PADDING_PX = 64
+
+function getEditorScrollMetrics(): {
+  lineCount: number
+  viewportHeight: number
+  scrollTop: number
+  effectiveMaxScroll: number
+} | null {
+  if (!editor || showDiffView.value) return null
+  const model = editor.getModel()
+  if (!model) return null
+  const lineCount = Math.max(1, model.getLineCount())
+  const viewportHeight = Math.max(1, editor.getLayoutInfo().height)
+  const scrollTop = Math.max(0, editor.getScrollTop())
+  const totalScrollHeight = Math.max(viewportHeight, editor.getScrollHeight())
+  const rawMaxScroll = Math.max(0, totalScrollHeight - viewportHeight)
+  const lastLineBottom = editor.getBottomForLineNumber(lineCount)
+  // 排除 Monaco scrollBeyondLastLine 底部留白区，确保正文末尾与右侧预览底边精准汇合
+  const contentMaxScroll = Math.max(0, lastLineBottom + EDITOR_BOTTOM_PADDING_PX - viewportHeight)
+  const effectiveMaxScroll =
+    contentMaxScroll > 0 ? Math.min(rawMaxScroll, contentMaxScroll) : rawMaxScroll
+  return { lineCount, viewportHeight, scrollTop, effectiveMaxScroll }
+}
+
+function getMarkdownScrollSnapshot(): MarkdownScrollSnapshot | null {
+  const metrics = getEditorScrollMetrics()
+  if (!metrics || !editor) return null
+  const { lineCount, viewportHeight, scrollTop, effectiveMaxScroll } = metrics
+  const atTop = scrollTop <= 1
+  const atBottom = effectiveMaxScroll > 0 && scrollTop >= effectiveMaxScroll - 1
+  const progress =
+    effectiveMaxScroll > 0 ? clampNumber(scrollTop / effectiveMaxScroll, 0, 1) : 0
+  const focalDocY = scrollTop + progress * viewportHeight
+  const ed = editor
+  const focalLine = findFractionalLineAtY(
+    focalDocY,
+    lineCount,
+    (line) => ed.getTopForLineNumber(line),
+    (line) => ed.getBottomForLineNumber(line),
+  )
+  return {
+    docId: props.doc.docId,
+    focalLine,
+    progress,
+    atTop,
+    atBottom,
+    totalLines: lineCount,
+  }
+}
+
+function syncToMarkdownSnapshot(snapshot: MarkdownScrollSnapshot): void {
+  if (snapshot.docId !== props.doc.docId) return
+  const metrics = getEditorScrollMetrics()
+  if (!metrics || !editor) return
+  const { lineCount, viewportHeight, effectiveMaxScroll } = metrics
+  const ed = editor
+  const targetDocY = resolveYForFractionalLine(
+    snapshot.focalLine,
+    lineCount,
+    (line) => ed.getTopForLineNumber(line),
+    (line) => ed.getBottomForLineNumber(line),
+  )
+  const targetTop = computeSyncedScrollTop({
+    atTop: snapshot.atTop,
+    atBottom: snapshot.atBottom,
+    progress: snapshot.progress,
+    targetDocY,
+    targetViewportHeight: viewportHeight,
+    targetMaxScroll: effectiveMaxScroll,
+  })
+  if (Math.abs(ed.getScrollTop() - targetTop) >= 0.5) {
+    ed.setScrollTop(targetTop, monaco.editor.ScrollType.Immediate)
+  }
+}
+
+function scheduleEmitScrollSync(): void {
+  if (scrollSyncRafId !== null) return
+  scrollSyncRafId = requestAnimationFrame(() => {
+    scrollSyncRafId = null
+    const snap = getMarkdownScrollSnapshot()
+    if (snap) {
+      emit('scroll-sync', snap)
+    }
+  })
+}
 
 const viewOpts = computed(() => settingsStore.resolveViewOptionsForLanguage(props.doc.languageId))
 const isDark = computed(() => settingsStore.resolveEffectiveDark(props.doc.languageId))
@@ -340,12 +439,23 @@ function mountEditor(): void {
   }
   domNode?.addEventListener('copy', onCopyOrCut)
   domNode?.addEventListener('cut', onCopyOrCut)
+  const onScrollInteract = () => {
+    emit('scroll-interact')
+  }
+  domNode?.addEventListener('wheel', onScrollInteract, { passive: true })
+  domNode?.addEventListener('pointerdown', onScrollInteract, { passive: true })
+  domNode?.addEventListener('touchstart', onScrollInteract, { passive: true })
+  domNode?.addEventListener('keydown', onScrollInteract, { passive: true })
 
   disposables.push(
     {
       dispose() {
         domNode?.removeEventListener('copy', onCopyOrCut)
         domNode?.removeEventListener('cut', onCopyOrCut)
+        domNode?.removeEventListener('wheel', onScrollInteract)
+        domNode?.removeEventListener('pointerdown', onScrollInteract)
+        domNode?.removeEventListener('touchstart', onScrollInteract)
+        domNode?.removeEventListener('keydown', onScrollInteract)
       },
     },
     editor.onDidFocusEditorText(() => {
@@ -400,6 +510,9 @@ function mountEditor(): void {
     editor.onDidScrollChange((ev) => {
       if (props.pane === 0) {
         props.doc.scrollTop = Math.round(ev.scrollTop)
+      }
+      if (ev.scrollTopChanged && !suppressingChange && !showDiffView.value) {
+        scheduleEmitScrollSync()
       }
     }),
     // 点击左侧行差异槽标可弹出该差异块并一键还原
@@ -551,6 +664,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (diffTimer) clearTimeout(diffTimer)
   if (spellTimer) clearTimeout(spellTimer)
+  if (scrollSyncRafId !== null) {
+    cancelAnimationFrame(scrollSyncRafId)
+    scrollSyncRafId = null
+  }
   if (resizeObserver) {
     resizeObserver.disconnect()
     resizeObserver = null
@@ -583,6 +700,8 @@ async function reopenByXmlDeclaredEncoding(): Promise<void> {
 
 defineExpose({
   inspectHunkAtCursor,
+  getMarkdownScrollSnapshot,
+  syncToMarkdownSnapshot,
   toggleFullDiffView: () => {
     showDiffView.value = !showDiffView.value
   },

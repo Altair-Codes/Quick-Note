@@ -23,6 +23,10 @@ import { useCompanionStore } from './stores/companion'
 import { ipc, parseIpcError } from './ipc/bridge'
 import { buildEffectiveBindings, ChordKeymapMatcher } from './commands/keymap'
 import { isMarkdownDocument } from './editor/markdown'
+import {
+  ScrollSyncCoordinator,
+  type MarkdownScrollSnapshot,
+} from './editor/markdown-scroll-sync'
 import { syncMonacoTheme } from './editor/monaco-env'
 import { runThemeWaveTransition } from './utils/spring'
 import type { EditorDocument, ThemePresetId } from './types/models'
@@ -68,6 +72,15 @@ const isSecondaryWindow =
 const chordMatcher = new ChordKeymapMatcher()
 const unlisteners: UnlistenFn[] = []
 const paneRefs = ref<Partial<Record<PaneSlot, InstanceType<typeof EditorPane> | null>>>({})
+const previewRefs = ref<Partial<Record<PaneSlot, InstanceType<typeof MarkdownPreviewPane> | null>>>(
+  {},
+)
+const scrollSyncCoordinators: Record<PaneSlot, ScrollSyncCoordinator> = {
+  0: new ScrollSyncCoordinator(),
+  1: new ScrollSyncCoordinator(),
+  2: new ScrollSyncCoordinator(),
+  3: new ScrollSyncCoordinator(),
+}
 let imeComposing = false
 let sessionSaveTimer: ReturnType<typeof setTimeout> | null = null
 let startupUpdateTimer: ReturnType<typeof setTimeout> | null = null
@@ -115,6 +128,58 @@ watch(
 
 function setPaneRef(slot: PaneSlot, el: unknown): void {
   paneRefs.value[slot] = (el as InstanceType<typeof EditorPane> | null) ?? null
+}
+
+function setPreviewRef(slot: PaneSlot, el: unknown): void {
+  previewRefs.value[slot] = (el as InstanceType<typeof MarkdownPreviewPane> | null) ?? null
+}
+
+function isSplitPreviewActive(slot: PaneSlot): boolean {
+  const paneDoc = docsStore.getDocForPane(slot)
+  return (
+    shouldShowMarkdownPreview(slot, paneDoc) && getPaneMarkdownPreviewMode(paneDoc) === 'split'
+  )
+}
+
+function handleEditorScrollInteract(slot: PaneSlot): void {
+  scrollSyncCoordinators[slot].claimInteraction('editor')
+}
+
+function handlePreviewScrollInteract(slot: PaneSlot): void {
+  scrollSyncCoordinators[slot].claimInteraction('preview')
+}
+
+function handleEditorScrollSync(slot: PaneSlot, snapshot: MarkdownScrollSnapshot): void {
+  if (!isSplitPreviewActive(slot)) return
+  const preview = previewRefs.value[slot]
+  if (!preview) return
+  const coordinator = scrollSyncCoordinators[slot]
+  if (!coordinator.shouldSyncFrom('editor')) return
+  coordinator.markProgrammaticScroll('preview')
+  preview.syncToSnapshot(snapshot)
+}
+
+function handlePreviewScrollSync(slot: PaneSlot, snapshot: MarkdownScrollSnapshot): void {
+  if (!isSplitPreviewActive(slot)) return
+  const editorPane = paneRefs.value[slot]
+  if (!editorPane) return
+  const coordinator = scrollSyncCoordinators[slot]
+  if (!coordinator.shouldSyncFrom('preview')) return
+  coordinator.markProgrammaticScroll('editor')
+  editorPane.syncToMarkdownSnapshot(snapshot)
+}
+
+function handlePreviewReady(slot: PaneSlot): void {
+  if (!isSplitPreviewActive(slot)) return
+  const editorPane = paneRefs.value[slot]
+  const preview = previewRefs.value[slot]
+  if (!editorPane || !preview) return
+  const snap = editorPane.getMarkdownScrollSnapshot()
+  if (!snap) return
+  const coordinator = scrollSyncCoordinators[slot]
+  coordinator.reset()
+  coordinator.markProgrammaticScroll('preview')
+  preview.syncToSnapshot(snap)
 }
 
 watch(
@@ -1845,9 +1910,13 @@ onBeforeUnmount(() => {
                 :ref="(el) => setPaneRef(slot, el)"
                 :pane="slot"
                 :doc="docsStore.getDocForPane(slot)!"
+                @scroll-interact="handleEditorScrollInteract(slot)"
+                @scroll-sync="(snap) => handleEditorScrollSync(slot, snap)"
               />
               <MarkdownPreviewPane
                 v-if="shouldShowMarkdownPreview(slot, docsStore.getDocForPane(slot))"
+                :ref="(el) => setPreviewRef(slot, el)"
+                :doc-id="docsStore.getDocForPane(slot)!.docId"
                 :content="docsStore.getDocForPane(slot)!.content"
                 :title="docsStore.getDocForPane(slot)!.title"
                 :mode="
@@ -1855,6 +1924,9 @@ onBeforeUnmount(() => {
                     ? 'preview'
                     : 'split'
                 "
+                @scroll-interact="handlePreviewScrollInteract(slot)"
+                @scroll-sync="(snap) => handlePreviewScrollSync(slot, snap)"
+                @ready="handlePreviewReady(slot)"
                 @update:mode="
                   (m) => uiStore.setMarkdownPreviewMode(m, docsStore.getDocForPane(slot)?.docId)
                 "
